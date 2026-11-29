@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Run OmniEVIE-4B Locally and Compare Multi-Vector Retrieval</title>
+  <meta name="description" content="Run OmniEVIE-4B Locally and Compare Multi-Vector Retrieval with reproducible local launch paths, MaxSim evaluation, and trade-offs between quality, index size, and integration complexity.">
+  <link rel="canonical" href="https://agentlabjournal.online/en/run-omnievie-locally.html">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../reading.css">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Run OmniEVIE-4B Locally and Compare Multi-Vector Retrieval">
+  <meta property="og:description" content="A practical, evidence-bounded guide to local OmniEVIE-4B launch paths and MaxSim evaluation for multi-vector retrieval.">
+  <meta property="og:url" content="https://agentlabjournal.online/en/run-omnievie-locally.html">
+  <meta property="og:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+  <meta property="og:site_name" content="Agent Lab Journal">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Run OmniEVIE-4B Locally and Compare Multi-Vector Retrieval">
+  <meta name="twitter:description" content="Local launch paths, verification checks, and a reproducible MaxSim comparison for OmniEVIE-4B.">
+  <meta name="twitter:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+  <meta name="reading-time" content="45 minutes">
+  <meta name="article:reading_time" content="45 minutes">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "headline": "Run OmniEVIE-4B Locally and Compare Multi-Vector Retrieval",
+    "description": "A practical, evidence-bounded guide to local OmniEVIE-4B launch paths and MaxSim evaluation for multi-vector retrieval.",
+    "image": ["https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png"],
+    "dateModified": "2026-11-29",
+    "author": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal"
+    },
+    "publisher": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal",
+      "url": "https://agentlabjournal.online/"
+    },
+    "mainEntityOfPage": {
+      "@type": "WebPage",
+      "@id": "https://agentlabjournal.online/en/run-omnievie-locally.html"
+    }
+  }
+  </script>
+<link rel="stylesheet" href="../homepage.css"><link rel="stylesheet" href="../max-promo.css">  <meta property="og:image:alt" content="Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск">
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="site-header__brand" href="../index.html">Agent Lab Journal</a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="../guides.html">Guides</a>
+        <a href="../glossary.html">Glossary</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="reading">
+      <header class="reading-header">
+        <p class="eyebrow">Local inference · Retrieval engineering</p>
+        <h1>Run OmniEVIE-4B Locally and Compare Multi-Vector Retrieval</h1>
+        <figure class="article-cover" data-editorial-cover="run-omnievie-locally"><img src="../assets/covers/llm-context-window-budget.png" alt="Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск" width="1280" height="720" fetchpriority="high"><figcaption>Temporary fallback cover; replace in editorial pass.</figcaption></figure>
+        <p class="dek">A reproducible way to evaluate a multimodal embedding model on your own machine, compare launch paths, and measure the practical cost of keeping several vectors per document.</p>
+        <div class="reading-meta">
+          <span>45 minute read</span>
+          <span>Advanced</span>
+          <time datetime="2026-11-29">Updated 29 November 2026</time>
+        </div>
+      </header>
+
+      <p class="lead">The hard part of deploying OmniEVIE-4B locally is not downloading weights. It is deciding what the model should emit, preserving that representation in an index, and measuring whether the extra vectors improve retrieval enough to justify their storage and integration cost.</p>
+
+      <p>This guide treats <a href="../glossary.html#omnievie-4b">OmniEVIE-4B</a> as a multimodal encoder whose output may contain multiple token-level or patch-level vectors rather than one pooled vector. The article does not claim benchmark scores, hardware measurements, package names, or model-release details that have not been verified here. Replace the model identifier and processor import with the identifiers published by the model release you are using.</p>
+
+      <h2>The concrete problem</h2>
+
+      <p>Suppose a support team stores screenshots, scanned documents, and short text descriptions. A user asks, “Which screenshot shows the failed export after changing the date range?” A single pooled embedding may blur the error message, the date control, and the surrounding interface. A multi-vector representation can preserve more local evidence, but it increases index size and makes the retriever responsible for a late-interaction score.</p>
+
+      <p>The decision is therefore three-dimensional:</p>
+
+      <ul>
+        <li><strong>Quality:</strong> Does the representation rank relevant items above visually or semantically similar distractors?</li>
+        <li><strong>Index size:</strong> How many vectors and bytes must be stored for every item?</li>
+        <li><strong>Integration complexity:</strong> Can the runtime, processor, batching, and search layer be operated reliably?</li>
+      </ul>
+
+      <h2>Before you start</h2>
+
+      <p>Record the exact model revision, runtime version, operating system, accelerator, numerical precision, and preprocessing settings. These are part of the experiment, not incidental details.</p>
+
+      <pre><code>python -VV
+python -m pip freeze
+uname -a
+nvidia-smi  # NVIDIA systems only
+</code></pre>
+
+      <p>Keep a clean environment for each launch path. Do not mix cached processors or tokenizers from different revisions. Keep credentials out of shell history and source files; if the model repository is gated, authenticate through the supported local credential mechanism.</p>
+
+      <h2>Path one: sentence-transformers</h2>
+
+      <p><a href="../glossary.html#sentence-transformers">Sentence-Transformers</a> is a convenient first path when the model release provides a compatible model card, pooling configuration, and processor integration. It gives you a familiar batching interface, but compatibility must be verified rather than assumed: a multimodal model may require custom code or an output field that a default pooling pipeline does not understand.</p>
+
+      <p>Start by creating an isolated environment:</p>
+
+      <pre><code>python -m venv .venv-st
+. .venv-st/bin/activate
+python -m pip install -U pip
+python -m pip install sentence-transformers pillow torch
+</code></pre>
+
+      <p>Set the identifier from the official model release:</p>
+
+      <pre><code>export MODEL_ID='&lt;official-OmniEVIE-4B-model-id&gt;'
+</code></pre>
+
+      <p>The following smoke-test pattern is intentionally explicit. It fails loudly if the model does not expose the expected high-level interface.</p>
+
+      <pre><code>from pathlib import Path
+import os
+from PIL import Image
+from sentence_transformers import SentenceTransformer
+
+model_id = os.environ["MODEL_ID"]
+model = SentenceTransformer(model_id)
+
+text = "a screenshot showing an export failure after changing a date range"
+image = Image.open(Path("example.png")).convert("RGB")
+
+text_embedding = model.encode(
+    [text],
+    convert_to_numpy=True,
+    normalize_embeddings=False,
+    show_progress_bar=False,
+)
+image_embedding = model.encode(
+    [image],
+    convert_to_numpy=True,
+    normalize_embeddings=False,
+    show_progress_bar=False,
+)
+
+print("text shape:", getattr(text_embedding, "shape", None))
+print("image shape:", getattr(image_embedding, "shape", None))
+</code></pre>
+
+      <p>If the model returns one two-dimensional array per input, this path is producing pooled embeddings. That is useful as a baseline, but it is not proof that multi-vector retrieval is being preserved. Inspect the model-specific output contract before applying pooling.</p>
+
+      <h3>Verification checklist</h3>
+
+      <ul>
+        <li>The text and image calls complete without silently converting one modality to another.</li>
+        <li>The dimensions are stable across repeated calls.</li>
+        <li>Identical inputs produce identical values within the selected numerical precision.</li>
+        <li>The output is not all zeros, NaNs, or infinities.</li>
+        <li>The processor and model revision are recorded with the experiment.</li>
+      </ul>
+
+      <h2>Path two: the official package</h2>
+
+      <p>The official package is usually the best path for validating the model’s intended behavior, especially when it exposes separate text, image, and token-level outputs. Its trade-off is operational: the API may be less standardized, and its dependencies may be more tightly coupled to the release.</p>
+
+      <p>Install the package name and version specified by the release documentation. Do not substitute a guessed package name:</p>
+
+      <pre><code>python -m venv .venv-official
+. .venv-official/bin/activate
+python -m pip install -U pip
+python -m pip install '&lt;official-package&gt;==&lt;verified-version&gt;'
+</code></pre>
+
+      <p>A minimal adapter should isolate package-specific code from the rest of your evaluation:</p>
+
+      <pre><code>from dataclasses import dataclass
+from typing import Any
+import numpy as np
+
+@dataclass
+class EmbeddingBatch:
+    pooled: np.ndarray | None
+    vectors: list[np.ndarray] | None
+    raw: Any
+
+def encode_with_official_package(model, processor, *, text=None, image=None):
+    inputs = processor(text=text, images=image, return_tensors="pt")
+    raw = model(**inputs)
+
+    pooled = getattr(raw, "pooler_output", None)
+    vectors = getattr(raw, "last_hidden_state", None)
+
+    if pooled is not None:
+        pooled = pooled.detach().float().cpu().numpy()
+
+    if vectors is not None:
+        vectors = [
+            row.detach().float().cpu().numpy()
+            for row in vectors
+        ]
+
+    return EmbeddingBatch(pooled=pooled, vectors=vectors, raw=raw)
+</code></pre>
+
+      <p>The attribute names above are an adapter example, not a claim about OmniEVIE-4B’s actual output schema. Read the release’s model card or source and change the adapter to the documented fields. Preserve the unmodified output for one inspection run so that a later pooling step is auditable.</p>
+
+      <h2>Path three: GGUF and llama.cpp</h2>
+
+      <p><a href="../glossary.html#gguf">GGUF</a> is a file format used by several local inference tools. <a href="../glossary.html#llama-cpp">llama.cpp</a> is attractive when CPU execution, broad hardware support, or a compact deployment footprint matters. It is not automatically a drop-in route for every embedding architecture. The model must have a compatible conversion, architecture implementation, and embedding API.</p>
+
+      <p>First establish whether the release provides a verified GGUF conversion. If it does not, stop at this path rather than converting an unfamiliar architecture and treating the result as equivalent.</p>
+
+      <pre><code>git clone &lt;verified-llama.cpp-repository-url&gt;
+cd llama.cpp
+cmake -B build
+cmake --build build --config Release -j
+</code></pre>
+
+      <p>For a compatible embedding build, the command shape is commonly similar to:</p>
+
+      <pre><code>./build/bin/llama-embedding \
+  -m /path/to/verified-model.gguf \
+  -p "a screenshot showing an export failure" \
+  --embd-normalize
+</code></pre>
+
+      <p>Flags differ across versions. Run the local help output and record it with the experiment:</p>
+
+      <pre><code>./build/bin/llama-embedding --help
+</code></pre>
+
+      <p>Validate the output dimension and modality behavior separately. A text embedding executable accepting a prompt does not establish that image inputs, patch vectors, or multi-vector outputs are supported.</p>
+
+      <h2>Path four: MLX</h2>
+
+      <p><a href="../glossary.html#mlx">MLX</a> is a useful path on Apple silicon when the model release provides an MLX-compatible conversion. It can simplify local experimentation, but conversion quality and operator support are release-specific.</p>
+
+      <pre><code>python -m venv .venv-mlx
+. .venv-mlx/bin/activate
+python -m pip install -U pip
+python -m pip install mlx mlx-lm pillow
+</code></pre>
+
+      <p>Use the MLX repository and loader specified by the model release. Keep the conversion separate from evaluation:</p>
+
+      <pre><code>export MLX_MODEL_DIR='/path/to/verified-mlx-conversion'
+python -m '&lt;verified-mlx-loader&gt;' \
+  --model "$MLX_MODEL_DIR" \
+  --text "a screenshot showing an export failure"
+</code></pre>
+
+      <p>Do not compare an MLX conversion against another runtime until you have checked the same preprocessing, output normalization, dimensionality, and model revision. A faster conversion that emits a different representation is a different experiment.</p>
+
+      <h2>Preserve multi-vector output</h2>
+
+      <p>For a multi-vector representation, let a query produce vectors <code>Q = {q₁, …, qₘ}</code> and a document produce vectors <code>D = {d₁, …, dₙ}</code>. Normalize each vector if the model’s documented scoring procedure calls for cosine similarity. Then compute a late-interaction score.</p>
+
+      <p>The common <a href="../glossary.html#maxsim">MaxSim</a> form is:</p>
+
+      <pre><code>score(Q, D) = sum over i of max over j cosine(q_i, d_j)
+</code></pre>
+
+      <p>In NumPy:</p>
+
+      <pre><code>import numpy as np
+
+def l2_normalize(x):
+    x = np.asarray(x, dtype=np.float32)
+    denom = np.linalg.norm(x, axis=-1, keepdims=True)
+    return x / np.maximum(denom, 1e-12)
+
+def maxsim(query_vectors, document_vectors):
+    q = l2_normalize(query_vectors)
+    d = l2_normalize(document_vectors)
+    similarities = q @ d.T
+    return float(similarities.max(axis=1).sum())
+</code></pre>
+
+      <p>This implementation assumes arrays shaped <code>[tokens, dimensions]</code>. If the model returns <code>[batch, tokens, dimensions]</code>, remove the batch dimension before calling it. If special tokens are included, evaluate both policies: keep them, or remove them according to the model documentation. Report the policy because it changes the score.</p>
+
+      <h2>Build a reproducible evaluation set</h2>
+
+      <p>Use a small, versioned dataset before scaling up. Each query should have at least one known relevant item and several hard negatives. For the screenshot case, hard negatives might share the same application, toolbar, or date-range control while showing a different failure.</p>
+
+      <pre><code>data/
+  queries.jsonl
+  documents/
+    doc-001.png
+    doc-002.png
+  judgments.jsonl
+</code></pre>
+
+      <p>A practical JSON Lines schema is:</p>
+
+      <pre><code>{"query_id":"q-001","text":"export failed after changing the date range","image":null}
+{"doc_id":"doc-001","path":"documents/doc-001.png","kind":"image"}
+{"query_id":"q-001","doc_id":"doc-001","relevance":2}
+{"query_id":"q-001","doc_id":"doc-002","relevance":0}
+</code></pre>
+
+      <p>Keep judgments independent from the runtime. The same judgments must be used for pooled, multi-vector, quantized, and cross-runtime comparisons.</p>
+
+      <h2>Compare pooled and multi-vector retrieval</h2>
+
+      <p>At minimum, evaluate three indexes:</p>
+
+      <ol>
+        <li>A pooled baseline using one vector per item.</li>
+        <li>A full multi-vector index using all retained vectors.</li>
+        <li>A reduced multi-vector index using a documented token or patch selection rule.</li>
+      </ol>
+
+      <p>For each index, record:</p>
+
+      <ul>
+        <li>Recall@k and MRR or nDCG, using the same relevance judgments.</li>
+        <li>Number of vectors per item and vector dimensionality.</li>
+        <li>Raw vector bytes before and after the index format.</li>
+        <li>Build time, query time, and peak memory on the same machine.</li>
+        <li>Whether the runtime supports batching and concurrent requests.</li>
+        <li>Failure behavior for long text, large images, and unsupported formats.</li>
+      </ul>
+
+      <p>Raw storage can be estimated as:</p>
+
+      <pre><code>bytes_per_item = vectors_per_item * dimensions * bytes_per_value
+total_raw_bytes = item_count * bytes_per_item
+</code></pre>
+
+      <p>For example, if an item has <code>n</code> vectors of dimension <code>d</code> stored as 32-bit floats, the raw payload is <code>n × d × 4</code> bytes per item, before metadata, offsets, compression, and index overhead. Treat this as an estimate, not a measured index size.</p>
+
+      <h2>Quantization and compression</h2>
+
+      <p><a href="../glossary.html#quantization">Quantization</a> can reduce memory and improve cache behavior, but it may change ranking. Compare it only after establishing a full-precision reference.</p>
+
+      <p>Use an explicit experiment matrix:</p>
+
+      <pre><code>representation,precision,normalization,score,recall_at_10,bytes_per_item
+pooled,float32,cosine,cosine,, 
+multi,float32,cosine,maxsim,,
+multi,int8,cosine,maxsim,,
+</code></pre>
+
+      <p>Do not fill blank measurements with expected values. A missing result is preferable to an invented result.</p>
+
+      <h2>Verification procedure</h2>
+
+      <p>Run these checks for every launch path:</p>
+
+      <ol>
+        <li>Load the model and processor from a clean environment.</li>
+        <li>Encode the same text twice and compare the outputs.</li>
+        <li>Encode the same image twice and compare the outputs.</li>
+        <li>Check shape, dtype, finite values, and normalization.</li>
+        <li>Confirm that text and image inputs do not accidentally share a preprocessing branch.</li>
+        <li>Persist one raw output and the exact configuration used to create it.</li>
+        <li>Run the pooled and MaxSim scorers on a hand-constructed pair where the expected ordering is obvious.</li>
+      </ol>
+
+      <pre><code>def validate_vectors(name, vectors):
+    import numpy as np
+    x = np.asarray(vectors)
+    assert x.ndim in (1, 2), f"{name}: unexpected rank {x.ndim}"
+    assert x.size &gt; 0, f"{name}: empty output"
+    assert np.isfinite(x).all(), f"{name}: non-finite value"
+    print(name, "shape=", x.shape, "dtype=", x.dtype)
+</code></pre>
+
+      <h2>Common failure cases</h2>
+
+      <h3>“The model loads, but retrieval is poor.”</h3>
+      <p>Check modality preprocessing, normalization, special-token handling, and whether the evaluator is scoring pooled output when the model expects token-level late interaction. Also check that query and document encoders are paired as documented.</p>
+
+      <h3>“The output has one vector, but the paper or release mentions many.”</h3>
+      <p>You may be using a convenience method that pools by default. Inspect the raw forward output and the model-specific API. Do not infer multi-vector support from the model name alone.</p>
+
+      <h3>“GGUF runs text but not images.”</h3>
+      <p>This usually indicates that the conversion or executable supports only a text path. Treat it as a text-only baseline unless image support is explicitly verified.</p>
+
+      <h3>“MLX and PyTorch scores differ.”</h3>
+      <p>Compare model revisions, preprocessing, dtype, normalization, truncation, and output selection. Small numerical differences can be acceptable; a changed shape or changed token count is a representation mismatch.</p>
+
+      <h3>“MaxSim is too slow.”</h3>
+      <p>Measure where time goes. Candidate generation can use a pooled index, followed by MaxSim reranking over a small top-k set. This hybrid architecture preserves a more expressive score without requiring every candidate comparison to be exhaustive.</p>
+
+      <h2>What the comparison can and cannot prove</h2>
+
+      <p>A local comparison can establish which representation and runtime work better for your dataset, hardware, and operational constraints. It cannot establish universal model quality. A small judged set can miss failure modes; a different image mix can reverse rankings; and a conversion can alter behavior even when its dimensions match.</p>
+
+      <p>Keep the final report narrow and reproducible. State the exact model revision, runtime, command, preprocessing, output type, score, dataset split, and measurements. If a path was not tested, label it as an unverified launch path and provide the condition required to verify it.</p>
+
+      <h2>Practical decision rule</h2>
+
+      <p>Use the official package first when representation fidelity matters most. Use sentence-transformers when its compatibility layer exposes the required outputs and you value a conventional integration surface. Use GGUF/llama.cpp when a verified conversion and embedding implementation exist and deployment footprint matters. Use MLX when you are on Apple silicon and a verified conversion is available.</p>
+
+      <p>Choose multi-vector retrieval only when its measured ranking improvement survives your storage and latency budget. Otherwise, use pooled retrieval for candidate generation and reserve MaxSim for reranking. That gives you a concrete quality-versus-complexity decision instead of treating multi-vector output as automatically superior.</p>
+
+      <footer class="reading-footer">
+        <p>Continue with the <a href="../guides.html">guides</a> or look up terms in the <a href="../glossary.html">glossary</a>.</p>
+      </footer>
+    <section class="service-note">
+  <b>We publish what works for us—and implement the same solutions for your business.</b>
+  We design AI automation, Telegram bots, chats, and AI agents for real-world processes.
+  <a href="../contacts-en.html">Discuss your project →</a>
+</section>
+</article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <span>Agent Lab Journal</span>
+      <nav aria-label="Footer navigation">
+        <a href="../guides.html">Guides</a>
+        <a href="../glossary.html">Glossary</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

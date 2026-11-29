@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск</title>
+  <meta name="description" content="Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск: Sentence Transformers, официальный пакет Tencent, GGUF/llama.cpp, MLX и проверка MaxSim.">
+  <link rel="canonical" href="https://agentlabjournal.online/run-omnievie-locally.html">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="reading.css">
+
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Agent Lab Journal">
+  <meta property="og:title" content="Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск">
+  <meta property="og:description" content="Практическое руководство по локальному запуску OmniEVIE-4B и проверке MaxSim.">
+  <meta property="og:url" content="https://agentlabjournal.online/run-omnievie-locally.html">
+
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск">
+  <meta name="twitter:description" content="Sentence Transformers, официальный пакет, GGUF/llama.cpp, MLX и схема проверки индекса.">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "headline": "Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск",
+    "description": "Практическое руководство по локальному запуску OmniEVIE-4B и оценке компромиссов многовекторного поиска.",
+    "url": "https://agentlabjournal.online/run-omnievie-locally.html",
+    "publisher": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal",
+      "url": "https://agentlabjournal.online/"
+    },
+    "inLanguage": "ru",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0"
+  }
+  </script>
+<link rel="stylesheet" href="homepage.css"><link rel="stylesheet" href="max-promo.css">  <meta property="og:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+  <meta property="og:image:alt" content="Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск">
+  <meta name="twitter:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container">
+      <a class="site-brand" href="index.html">Agent Lab Journal</a>
+      <nav aria-label="Основная навигация">
+        <a href="guides.html">Гайды</a>
+        <a href="glossary.html">Глоссарий</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="reading">
+      <div class="reading-meta">
+        <span>Практика</span>
+        <span>Продвинутый уровень</span>
+        <span>До 12 минут</span>
+      </div>
+
+      <header class="article-header">
+        <p class="eyebrow">Локальный multimodal retrieval</p>
+        <h1>Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск</h1>
+        <figure class="article-cover" data-editorial-cover="run-omnievie-locally"><img src="assets/covers/llm-context-window-budget.png" alt="Запускаем OmniEVIE-4B локально и сравниваем многовекторный поиск" width="1280" height="720" fetchpriority="high"><figcaption>Temporary fallback cover; replace in editorial pass.</figcaption></figure>
+        <p class="lead">
+          OmniEVIE-4B — мультимодальная модель эмбеддингов Tencent, которая представляет документ не одним вектором, а набором локальных признаков. Это помогает сопоставлять текст с изображениями, визуальными документами и видео, но усложняет хранение и поиск. Разберём четыре способа запуска и построим воспроизводимую проверку <a href="glossary.html#maxsim">MaxSim</a>.
+        </p>
+      </header>
+<a href="https://max.ru/channel_AgentLab?utm_source=agentlabjournal&utm_medium=article&utm_campaign=max_channel&utm_content=article_footer" class="max-promo-block" target="_blank" rel="noopener noreferrer" aria-label="Самое важное из мира AI в канале MAX AgentLab">
+  <span class="max-promo-block__icon" aria-hidden="true"></span>
+  <span class="max-promo-block__content"><span class="max-promo-block__title">Самое важное из мира AI — в канале MAX AgentLab</span><span class="max-promo-block__desc">Отдельные разборы, инструменты и практические схемы</span></span>
+  <span class="max-promo-block__arrow" aria-hidden="true">→</span>
+</a>
+<a href="https://t.me/pelmenews?utm_source=agentlabjournal&utm_medium=article&utm_campaign=telegram_channel&utm_content=article_intro" class="telegram-promo-block" target="_blank" rel="noopener noreferrer" aria-label="Читайте Agent Lab в Telegram">
+  <span class="telegram-promo-block__icon" aria-hidden="true"></span>
+  <span class="telegram-promo-block__content">
+    <span class="telegram-promo-block__title">Читайте Agent Lab в Telegram</span>
+    <span class="telegram-promo-block__desc">Разборы, кейсы и новости о практических AI-агентах без лишней воды.</span>
+  </span>
+  <span class="telegram-promo-block__arrow" aria-hidden="true">→</span>
+</a>
+
+      <section>
+        <h2>Что именно сравниваем</h2>
+        <p>
+          У OmniEVIE-4B есть два практически важных режима. Full хранит последовательность векторов размерности 2048. Compressed сокращает представление до кластеров вроде <code>K128 × d64 int8</code>. Первый режим проще для проверки качества, второй рассчитан на более компактный индекс.
+        </p>
+        <p>
+          В карточке модели указано 4,54 млрд параметров в BF16. Для Compressed заявлены ориентиры 8,82 GiB на миллион записей при <code>K128 × d64 int8</code> и 2,15 GiB при <code>K32 × d64 int8</code>. Это характеристики из опубликованной карточки, а не измерение на вашей машине.
+        </p>
+
+        <div class="callout">
+          <strong>Главная оговорка.</strong>
+          GGUF и MLX удобны для загрузки весов, но формат весов сам по себе не реализует многовекторный индекс, MaxSim, QueryGate или локализацию области страницы. Для production-сценария нужно отдельно проверить, что конкретный рантайм возвращает все векторы и маски, а не только один pooled embedding.
+        </div>
+      </section>
+
+      <section>
+        <h2>Подготовка окружения</h2>
+        <p>
+          Для воспроизводимости используйте отдельное окружение. Команды ниже не удаляют файлы и устанавливают зависимости только внутрь виртуального окружения.
+        </p>
+
+        <pre><code>python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip</code></pre>
+
+        <p>
+          Для Sentence Transformers понадобится версия с поддержкой мультимодальных входов:
+        </p>
+
+        <pre><code>python -m pip install "sentence-transformers[image,video]&gt;=6.3.0" "transformers&gt;=5.13.1"</code></pre>
+
+        <p>
+          Полная модель в BF16 требует заметного объёма памяти. Перед загрузкой проверьте свободную память GPU или RAM и не запускайте параллельно несколько копий модели без необходимости.
+        </p>
+      </section>
+
+      <section>
+        <h2>Вариант 1. Sentence Transformers</h2>
+        <p>
+          Это самый короткий путь для прототипа. Модель подключается через <code>MultiVectorEncoder</code>; пользовательский код не обязан самостоятельно реализовывать токенизацию, нормализацию и базовый MaxSim.
+        </p>
+
+        <pre><code>from sentence_transformers import MultiVectorEncoder
+
+model = MultiVectorEncoder("tencent/OmniEVIE-4B")
+
+queries = [
+    "Two TV show hosts sit on a red couch and discuss the news."
+]
+
+documents = [
+    "Two television hosts discuss the news while sitting on a red couch.",
+    "A dog plays with a ball in a park."
+]
+
+query_vectors = model.encode_query(queries, batch_size=1)
+document_vectors = model.encode_document(documents, batch_size=1)
+
+scores = model.similarity(query_vectors, document_vectors).cpu()
+print(scores)</code></pre>
+
+        <p>
+          Важная деталь: у одного объекта может быть форма <code>(число_векторов, размерность)</code>, а не обычная форма <code>(размерность,)</code>. Поэтому нельзя бездумно передавать результат в векторный индекс для одиночных векторов.
+        </p>
+
+        <p>
+          Доступны укороченные Prefix-MRL-представления:
+        </p>
+
+        <pre><code>query_vectors = model.encode_query(
+    queries,
+    batch_size=1,
+    truncate_dim=64
+)
+
+document_vectors = model.encode_document(
+    documents,
+    batch_size=1,
+    truncate_dim=64
+)</code></pre>
+
+        <p>
+          При сравнении режимов фиксируйте <code>truncate_dim</code>, размер батча и правила усечения последовательности. В карточке модели отдельно отмечено, что <code>batch_size=1</code> позволяет избежать влияния left-padding на результаты.
+        </p>
+      </section>
+
+      <section>
+        <h2>Вариант 2. Официальный пакет OmniEVIE</h2>
+        <p>
+          Официальный пакет Tencent нужен, когда важны сжатие ST-HAC, QueryGate, трёхступенчатый CPU-поиск и возврат координат найденного фрагмента. Установка выполняется непосредственно из репозитория:
+        </p>
+
+        <pre><code>python -m pip install \
+  "git+https://github.com/Tencent/OmniEVIE.git"</code></pre>
+
+        <p>
+          В опубликованной инструкции указано требование <code>flash-attn&gt;=2.7.0</code> и использование <code>flash_attention_2</code>. Совместимость следует проверять с версией PyTorch, Transformers и конкретным GPU, а не считать гарантированной для любого окружения.
+        </p>
+
+        <pre><code>from omnievie import OmniEVIE, QueryGate, ThreeStageIndex
+
+model = OmniEVIE.from_pretrained(
+    "tencent/OmniEVIE-4B",
+    device="cuda"
+)
+
+gate = QueryGate.from_pretrained("tencent/OmniEVIE-4B")
+index = ThreeStageIndex()
+
+for path in [
+    "photos/slide.png",
+    "clips/segment.mp4",
+    "notes/report.txt",
+]:
+    modality, vectors = model.encode_document(path)
+    index.add(path, vectors, modality)
+
+index.save("index.pt")
+
+query = model.encode_query(
+    text="Two hosts discuss the news on a red couch.",
+    target="video"
+)
+
+weights = gate.weights(
+    query.vectors,
+    query.vision_mask,
+    query.aug_mask,
+    query.has_text
+)
+
+hits = index.search(
+    query.vectors,
+    weights=weights,
+    modality="video",
+    topk=3
+)
+
+print(hits)</code></pre>
+
+        <p>
+          Этот путь лучше подходит для большого индекса, если вам нужны именно функции официального пакета. Приведённый код — минимальный шаблон из документации; пути к вашим файлам, типы входов и параметры видео нужно адаптировать.
+        </p>
+      </section>
+
+      <section>
+        <h2>Вариант 3. GGUF и llama.cpp</h2>
+        <p>
+          Для локального CPU- или гибридного запуска доступны сторонние GGUF-сборки OmniEVIE-4B. Это полезно, когда важен компактный файл модели или уже используется инфраструктура llama.cpp.
+        </p>
+
+        <pre><code>git clone https://github.com/ggerganov/llama.cpp.git
+cd llama.cpp
+cmake -B build
+cmake --build build --config Release -j</code></pre>
+
+        <p>
+          Скачайте конкретный файл GGUF из карточки издателя и проверьте его контрольную сумму. Не подменяйте исходные BF16-веса случайной конвертацией: для retrieval-модели нужно убедиться, что сохранены нужные выходы feature extraction и мультимодальный препроцессор.
+        </p>
+
+        <pre><code>huggingface-cli download \
+  Xylolabs/OmniEVIE-4B-GGUF \
+  --local-dir models/omnievie-gguf</code></pre>
+
+        <p>
+          Дальше проверьте возможности вашей сборки llama.cpp. Если она умеет возвращать только один embedding на вход, это не эквивалентно OmniEVIE-4B Full: MaxSim требует матриц векторов для запроса и документа. В таком случае GGUF можно использовать как экспериментальный загрузчик, но scoring и индекс придётся написать отдельно либо связать с официальным пакетом.
+        </p>
+
+        <pre><code>./build/bin/llama-cli --help | rg "embedding|pooling|mmproj"</code></pre>
+
+        <p>
+          Практический критерий приемки для GGUF-варианта: один и тот же вход должен возвращать последовательность признаков, размерность признаков должна быть известна, а результаты на контрольной паре должны быть сопоставимы с Sentence Transformers. Если доступен только pooled-вектор, фиксируйте это как другой baseline.
+        </p>
+      </section>
+
+      <section>
+        <h2>Вариант 4. MLX на Apple silicon</h2>
+        <p>
+          Для Mac с Apple silicon доступны сторонние MLX-сборки OmniEVIE-4B в вариантах 4-bit и 8-bit. MLX обычно удобен благодаря unified memory, но совместимость retrieval-выходов зависит от конкретной конвертации.
+        </p>
+
+        <pre><code>python -m pip install mlx mlx-lm huggingface-hub
+
+huggingface-cli download \
+  Xylolabs/OmniEVIE-4B-MLX-8bit \
+  --local-dir models/omnievie-mlx-8bit</code></pre>
+
+        <p>
+          Не воспринимайте наличие каталога MLX как гарантию готового MaxSim API. Проверьте README и файлы модели: есть ли отдельные query/document-пути, мультимодальные процессоры, маски и выдача набора векторов. Если конвертация экспортирует только pooled output, она пригодна для single-vector baseline, но не для точного сравнения с Full.
+        </p>
+
+        <p>
+          Для Apple silicon разумно начинать с 8-bit, а затем сравнить 4-bit на небольшой контрольной коллекции. Снижение размера модели может уменьшить потребление памяти, но качество и форма выходов должны быть измерены заново.
+        </p>
+      </section>
+
+      <section>
+        <h2>Как проверить MaxSim</h2>
+        <p>
+          Пусть запрос представлен матрицей <code>Q ∈ R<sup>m×d</sup></code>, а документ — матрицей <code>D ∈ R<sup>n×d</sup></code>. Для нормализованных векторов базовая late-interaction-оценка выглядит так:
+        </p>
+
+        <pre><code>score(Q, D) = Σᵢ maxⱼ (Qᵢ · Dⱼ)</code></pre>
+
+        <p>
+          Смысл простой: для каждого вектора запроса ищем наиболее похожий вектор документа и складываем лучшие совпадения. Это сохраняет локальные соответствия, которые теряются при усреднении всех токенов в один embedding.
+        </p>
+
+        <pre><code>import torch
+
+def maxsim(query_vectors, document_vectors):
+    # query_vectors: [m, d]
+    # document_vectors: [n, d]
+    similarities = query_vectors @ document_vectors.T
+    return similarities.max(dim=1).values.sum()
+
+def rank_one_query(query, documents):
+    scored = [
+        (doc_id, maxsim(query, doc_vectors).item())
+        for doc_id, doc_vectors in documents.items()
+    ]
+    return sorted(scored, key=lambda item: item[1], reverse=True)</code></pre>
+
+        <p>
+          Это эталонная проверка на малом наборе. Для production-индекса не следует вычислять полную матрицу для каждого документа: используйте официальный ThreeStageIndex либо собственную каскадную схему, но сохраняйте этот код как oracle для сверки top-k.
+        </p>
+
+        <h3>Минимальный протокол</h3>
+        <ol>
+          <li>Соберите небольшую коллекцию текстов, изображений или страниц с заранее известными релевантными парами.</li>
+          <li>Закодируйте запросы и документы каждым рантаймом при одинаковых входах.</li>
+          <li>Проверьте формы выходов: набор векторов против одного pooled-вектора.</li>
+          <li>Посчитайте точный MaxSim на CPU для контрольного поднабора.</li>
+          <li>Сравните top-k, Recall@k или MRR, размер индекса и пиковое потребление памяти.</li>
+          <li>Для сжатого индекса сравните его результаты с точным MaxSim на тех же данных.</li>
+        </ol>
+
+        <pre><code>python -m pip freeze &gt; environment.txt
+sha256sum models/*/* 2&gt;/dev/null
+/usr/bin/time -v python benchmark.py</code></pre>
+
+        <p>
+          Не смешивайте в одной таблице результаты разных коллекций, числа векторов, размеров батча и типов данных. Опубликованные в карточке модели задержки — это ориентиры авторов на их конфигурации, а не универсальная гарантия.
+        </p>
+      </section>
+
+      <section>
+        <h2>Компромиссы вариантов</h2>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Вариант</th>
+              <th>Сильная сторона</th>
+              <th>Главный риск</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Sentence Transformers</td>
+              <td>Минимум кода и понятная проверка MaxSim</td>
+              <td>Full-представления дороже по памяти</td>
+            </tr>
+            <tr>
+              <td>Официальный OmniEVIE</td>
+              <td>Сжатие, QueryGate, трёхступенчатый индекс и локализация</td>
+              <td>Больше зависимостей и CUDA-специфики</td>
+            </tr>
+            <tr>
+              <td>GGUF/llama.cpp</td>
+              <td>Зрелая локальная инфраструктура и компактные веса</td>
+              <td>Нужно отдельно проверить multi-vector output и multimodal pipeline</td>
+            </tr>
+            <tr>
+              <td>MLX</td>
+              <td>Нативный путь для Apple silicon и unified memory</td>
+              <td>Сторонняя конвертация может не сохранить retrieval-семантику</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p>
+          Если цель — быстро проверить качество, начните с Sentence Transformers. Если цель — индекс на миллионах записей и evidence localization, тестируйте официальный пакет. GGUF и MLX рассматривайте как варианты доставки модели, пока не доказано, что они возвращают те же multi-vector outputs.
+        </p>
+      </section>
+
+      <section>
+        <h2>Типовые ошибки</h2>
+
+        <ul>
+          <li><strong>Ожидание одного вектора.</strong> MultiVectorEncoder возвращает переменное число признаков. Индекс для обычных dense embeddings не подходит без дополнительной агрегации.</li>
+          <li><strong>Сравнение pooled embedding с MaxSim.</strong> Это разные retrieval-режимы; результаты нельзя называть эквивалентными.</li>
+          <li><strong>Неверный batch size.</strong> Для контрольных измерений используйте одинаковый batch size; для воспроизведения reference-поведения начните с <code>batch_size=1</code>.</li>
+          <li><strong>Случайная quantization.</strong> Проверяйте происхождение GGUF/MLX-файлов, тип квантования и наличие метаданных модели.</li>
+          <li><strong>Неполный мультимодальный вход.</strong> Для изображений и видео важны процессор, формат кадров и маски. Один текстовый tokenizer не заменяет весь pipeline.</li>
+          <li><strong>Недостаток памяти.</strong> Снизьте batch size, используйте подходящий тип данных и заранее оцените размер весов плюс рабочие буферы.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Итог</h2>
+        <p>
+          OmniEVIE-4B имеет смысл оценивать не только по качеству top-k, но и по форме представления. Full даёт прямой и прозрачный baseline для MaxSim. Compressed уменьшает индекс и открывает быстрый каскадный поиск, но добавляет собственные этапы построения и проверки. Sentence Transformers удобен для контрольного эксперимента, официальный пакет — для полноценного многовекторного сценария, а GGUF и MLX требуют дополнительной валидации выходов.
+        </p>
+        <p>
+          Перед интеграцией в приложение сохраните небольшой golden set, зафиксируйте версии окружения и проверьте, что каждый новый runtime воспроизводит не только размер embedding, но и порядок релевантных документов.
+        </p>
+      </section>
+
+<aside class="service-note" aria-label="Связаться по проекту">
+  <div class="service-note__copy">
+    <p class="service-note__label">Связь с Agent Lab</p>
+    <p class="service-note__title">Внедрим такой контур в ваш процесс</p>
+    <p class="service-note__text">Напишите инженеру Agent Lab в Telegram: опишите задачу, бота или интеграцию — предложим пилот с проверками и понятными границами.</p>
+  </div>
+  <a class="service-note__link" href="https://t.me/msrzn007?utm_source=journal&amp;utm_medium=article&amp;utm_campaign=service_note" target="_blank" rel="noopener">Написать в Telegram
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 13 3M6 3h7v7"/></svg>
+  </a>
+</aside>
+<aside class="service-note service-note--sitevisor" aria-label="Экспресс-аудит сайта">
+  <div class="service-note__copy">
+    <p class="service-note__label">SiteVisor</p>
+    <p class="service-note__title">Проверьте техническое состояние и готовность вашего сайта к рекламе</p>
+    <p class="service-note__text">Экспресс-аудит на SiteVisor.pro: индексация, скорость, разметка, аналитика и точки конверсии.</p>
+  </div>
+  <a class="service-note__link" href="https://sitevisor.pro/?utm_source=journal&amp;utm_medium=article&amp;utm_campaign=leadmagnet" target="_blank" rel="noopener">Экспресс-аудит на SiteVisor.pro
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 13 3M6 3h7v7"/></svg>
+  </a>
+</aside>
+      <footer class="article-footer">
+        <p>
+          См. также: <a href="guides.html">другие практические гайды</a> и
+          <a href="glossary.html">глоссарий терминов</a>.
+        </p>
+        <p class="sources">
+          Материалы: <a href="https://huggingface.co/tencent/OmniEVIE-4B" rel="noopener">карточка OmniEVIE-4B</a>,
+          <a href="https://github.com/Tencent/OmniEVIE" rel="noopener">официальный репозиторий Tencent</a>,
+          <a href="https://huggingface.co/Xylolabs/OmniEVIE-4B-GGUF" rel="noopener">GGUF-сборка</a>,
+          <a href="https://huggingface.co/Xylolabs/OmniEVIE-4B-MLX-8bit" rel="noopener">MLX 8-bit-сборка</a>.
+        </p>
+      </footer>
+</article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <span>© Agent Lab Journal</span>
+      <nav aria-label="Служебная навигация">
+        <a href="guides.html">Гайды</a>
+        <a href="glossary.html">Глоссарий</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
