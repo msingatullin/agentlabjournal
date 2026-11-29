@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Как сохранять системные напоминания в середине диалога с Claude</title>
+  <meta name="description" content="Как сохранять системные напоминания в середине диалога с Claude: практическая схема для AI SDK, Anthropic endpoint, порядка сообщений и кэширования промпта.">
+  <link rel="canonical" href="https://agentlabjournal.online/mid-conversation-system-reminders-ai-sdk-anthropic.html">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="reading.css">
+
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://agentlabjournal.online/mid-conversation-system-reminders-ai-sdk-anthropic.html">
+  <meta property="og:title" content="Как сохранять системные напоминания в середине диалога с Claude">
+  <meta property="og:description" content="Практическая схема для AI SDK и Anthropic endpoint: порядок напоминаний, совместимость версий и кэширование промпта.">
+  <meta property="og:site_name" content="Agent Lab Journal">
+
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Как сохранять системные напоминания в середине диалога с Claude">
+  <meta name="twitter:description" content="Практическая схема для AI SDK и Anthropic endpoint.">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "headline": "Как сохранять системные напоминания в середине диалога с Claude",
+    "description": "Практическая схема для AI SDK и Anthropic endpoint: порядок напоминаний, совместимость версий и кэширование промпта.",
+    "mainEntityOfPage": {
+      "@type": "WebPage",
+      "@id": "https://agentlabjournal.online/mid-conversation-system-reminders-ai-sdk-anthropic.html"
+    },
+    "publisher": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal",
+      "url": "https://agentlabjournal.online/"
+    },
+    "inLanguage": "ru"
+  }
+  </script>
+<link rel="stylesheet" href="homepage.css"><link rel="stylesheet" href="max-promo.css">  <meta property="og:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+  <meta property="og:image:alt" content="Как сохранять системные напоминания в середине диалога с Claude">
+  <meta name="twitter:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="site-header__brand" href="index.html">Agent Lab Journal</a>
+      <nav aria-label="Основная навигация">
+        <a href="guides.html">Гайды</a>
+        <a href="glossary.html">Глоссарий</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="reading">
+      <div class="reading-meta">
+        <span>Практический гайд</span>
+        <span>AI SDK · Anthropic</span>
+        <span>До 12 минут</span>
+      </div>
+
+      <header class="reading-header">
+        <p class="reading-kicker">Agent Lab Journal / Integration Notes</p>
+        <h1>Как сохранять системные напоминания в середине диалога с Claude</h1>
+        <figure class="article-cover" data-editorial-cover="mid-conversation-system-reminders-ai-sdk-anthropic"><img src="assets/covers/llm-context-window-budget.png" alt="Как сохранять системные напоминания в середине диалога с Claude" width="1280" height="720" fetchpriority="high"><figcaption>Temporary fallback cover; replace in editorial pass.</figcaption></figure>
+        <p class="reading-lead">
+          Системное напоминание удобно добавлять после нескольких реплик пользователя, но
+          Anthropic API не моделирует его как обычное сообщение внутри списка диалога.
+          Надёжная схема — хранить напоминание в собственной истории, а перед отправкой
+          собирать стабильный запрос: базовые инструкции, накопленные напоминания и обычные
+          сообщения.
+        </p>
+      </header>
+<a href="https://max.ru/channel_AgentLab?utm_source=agentlabjournal&utm_medium=article&utm_campaign=max_channel&utm_content=article_footer" class="max-promo-block" target="_blank" rel="noopener noreferrer" aria-label="Самое важное из мира AI в канале MAX AgentLab">
+  <span class="max-promo-block__icon" aria-hidden="true"></span>
+  <span class="max-promo-block__content"><span class="max-promo-block__title">Самое важное из мира AI — в канале MAX AgentLab</span><span class="max-promo-block__desc">Отдельные разборы, инструменты и практические схемы</span></span>
+  <span class="max-promo-block__arrow" aria-hidden="true">→</span>
+</a>
+<a href="https://t.me/pelmenews?utm_source=agentlabjournal&utm_medium=article&utm_campaign=telegram_channel&utm_content=article_intro" class="telegram-promo-block" target="_blank" rel="noopener noreferrer" aria-label="Читайте Agent Lab в Telegram">
+  <span class="telegram-promo-block__icon" aria-hidden="true"></span>
+  <span class="telegram-promo-block__content">
+    <span class="telegram-promo-block__title">Читайте Agent Lab в Telegram</span>
+    <span class="telegram-promo-block__desc">Разборы, кейсы и новости о практических AI-агентах без лишней воды.</span>
+  </span>
+  <span class="telegram-promo-block__arrow" aria-hidden="true">→</span>
+</a>
+
+      <section>
+        <h2>Сначала — важное ограничение протокола</h2>
+        <p>
+          <a href="glossary.html#prompt-cache">Кэш промпта</a> зависит от стабильности префикса
+          запроса. Поэтому не стоит пытаться «протолкнуть» системную реплику в середину
+          Anthropic-истории как сообщение с ролью <code>system</code>. Для приложения это может
+          выглядеть естественно, но провайдеру нужен отдельный системный блок и список
+          пользовательских и ассистентских сообщений.
+        </p>
+        <p>
+          Практический вывод: разделите внутреннее представление диалога и формат транспорта.
+          Внутри приложения напоминание остаётся в точной позиции, где оно появилось. При
+          компиляции запроса оно превращается в упорядоченный фрагмент системного контекста.
+          Это сохраняет причинный порядок и не требует подменять роли в отправляемой истории.
+        </p>
+      </section>
+
+      <section>
+        <h2>Модель данных: напоминание — отдельный тип события</h2>
+        <p>
+          Не смешивайте напоминание с текстом ближайшего сообщения. Иначе при повторной сборке
+          истории легко получить дублирование или изменить порядок после удаления сообщений.
+          Храните события с монотонным идентификатором или временем добавления.
+        </p>
+
+        <pre><code>type ChatEvent =
+  | {
+      kind: "message";
+      role: "user" | "assistant";
+      content: string;
+    }
+  | {
+      kind: "system-reminder";
+      id: string;
+      content: string;
+      createdAt: number;
+    };
+
+const events: ChatEvent[] = [
+  { kind: "message", role: "user", content: "Разбери этот лог." },
+  {
+    kind: "system-reminder",
+    id: "rem-001",
+    content: "После разбора укажи уровень риска и следующий шаг.",
+    createdAt: 1710000000000
+  },
+  { kind: "message", role: "assistant", content: "В логе есть..." }
+];</code></pre>
+      </section>
+
+      <section>
+        <h2>Компиляция в формат AI SDK</h2>
+        <p>
+          Следующая функция — рабочий шаблон компилятора. Она не отправляет события
+          <code>system-reminder</code> как отдельные сообщения. Вместо этого она сохраняет их
+          порядок внутри одного системного блока, а обычные реплики передаёт в
+          <code>messages</code>.
+        </p>
+
+        <pre><code>import type { CoreMessage } from "ai";
+
+type CompiledPrompt = {
+  system: string;
+  messages: CoreMessage[];
+};
+
+export function compileConversation(
+  events: ChatEvent[],
+  baseSystem: string
+): CompiledPrompt {
+  const reminders = events
+    .filter((event): event is Extract&lt;ChatEvent, { kind: "system-reminder" }&gt; =>
+      event.kind === "system-reminder"
+    )
+    .sort((a, b) => a.createdAt - b.createdAt);
+
+  const messages = events
+    .filter((event): event is Extract&lt;ChatEvent, { kind: "message" }&gt; =>
+      event.kind === "message"
+    )
+    .map((event) => ({
+      role: event.role,
+      content: event.content
+    }));
+
+  const reminderBlock = reminders.length === 0
+    ? ""
+    : [
+        "Динамические напоминания приложения:",
+        ...reminders.map((reminder, index) =>
+          `[Напоминание ${index + 1}; id=${reminder.id}]\n${reminder.content}`
+        )
+      ].join("\n\n");
+
+  return {
+    system: [baseSystem, reminderBlock].filter(Boolean).join("\n\n"),
+    messages
+  };
+}</code></pre>
+
+        <p>
+          Сортировка здесь намеренно выполняется по <code>createdAt</code>, а не по позиции в
+          массиве после фильтрации. В production-коде используйте уникальные значения времени
+          или, ещё лучше, отдельный порядковый номер события, чтобы два напоминания,
+          записанные в одну миллисекунду, не поменялись местами.
+        </p>
+      </section>
+
+      <section>
+        <h2>Отправка через AI SDK</h2>
+        <p>
+          Получив скомпилированный запрос, передайте его модели обычным способом. Название
+          функции и импорт могут отличаться в зависимости от выбранного режима генерации, но
+          принцип остаётся тем же: <code>system</code> — отдельное поле, а
+          <code>messages</code> содержит только диалоговые роли.
+        </p>
+
+        <pre><code>import { generateText } from "ai";
+import { anthropic } from "@ai-sdk/anthropic";
+import { compileConversation } from "./compile-conversation.js";
+
+const { system, messages } = compileConversation(
+  events,
+  [
+    "Ты — технический ассистент.",
+    "Отвечай на русском языке.",
+    "Считай динамические напоминания обязательными инструкциями."
+  ].join("\n")
+);
+
+const result = await generateText({
+  model: anthropic("claude-3-5-sonnet-latest"),
+  system,
+  messages
+});
+
+console.log(result.text);</code></pre>
+
+        <aside class="reading-callout">
+          <strong>Это пример интеграции.</strong>
+          <p>
+            Имя модели, endpoint и способ аутентификации должны соответствовать вашей
+            конфигурации. Секреты не помещайте в исходный код и не выводите в логи.
+          </p>
+        </aside>
+      </section>
+
+      <section>
+        <h2>Как проверить порядок без реального Anthropic-запроса</h2>
+        <p>
+          Для воспроизводимой проверки используйте фиктивный endpoint, который принимает
+          запрос и возвращает JSON с полученными полями. Такой тест проверяет именно
+          компиляцию и сериализацию, а не качество ответа модели.
+        </p>
+
+        <pre><code>const compiled = compileConversation(events, "Базовые инструкции");
+
+const response = await fetch(process.env.FAKE_ANTHROPIC_ENDPOINT!, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    system: compiled.system,
+    messages: compiled.messages
+  })
+});
+
+if (!response.ok) {
+  throw new Error(`Fixture endpoint returned ${response.status}`);
+}
+
+const payload = await response.json();
+
+console.assert(
+  payload.system.indexOf("rem-001") !== -1,
+  "Напоминание отсутствует в system"
+);
+
+console.assert(
+  payload.messages.every(
+    (message: { role: string }) => message.role === "user" || message.role === "assistant"
+  ),
+  "В messages попала недопустимая роль"
+);</code></pre>
+
+        <p>
+          Команда запуска должна получать endpoint из переменной окружения. Например:
+        </p>
+
+        <pre><code>FAKE_ANTHROPIC_ENDPOINT=http://127.0.0.1:8787/messages \
+  node --test test/compile-conversation.test.js</code></pre>
+
+        <p>
+          Это безопаснее, чем зашивать URL, ключ или тестовые данные в репозиторий. Если
+          фиктивный сервер не готов, ограничьтесь unit-тестом функции компиляции и сохраните
+          его JSON-снимок.
+        </p>
+      </section>
+
+      <section>
+        <h2>Сравнение AI SDK 4.0.110 и 4.0.111</h2>
+        <p>
+          Сравнивать версии нужно на одном и том же фиктивном endpoint: одинаковые события,
+          одинаковая базовая инструкция и одинаковая проверка JSON. Важен не текст ответа,
+          а форма отправленного запроса.
+        </p>
+
+        <pre><code>for version in 4.0.110 4.0.111; do
+  npm install ai@$version @ai-sdk/anthropic
+  FAKE_ANTHROPIC_ENDPOINT=http://127.0.0.1:8787/messages \
+    npm test -- --runInBand
+done</code></pre>
+
+        <p>
+          Зафиксируйте для каждой версии: наличие единственного поля <code>system</code>,
+          порядок идентификаторов напоминаний, отсутствие роли <code>system</code> внутри
+          <code>messages</code> и стабильность сериализованного базового префикса. Если
+          различается только служебная метаинформация SDK, сравнивайте нормализованный JSON,
+          удалив поля вроде request id.
+        </p>
+        <p>
+          Факт прохождения такой проверки можно утверждать только после запуска в вашем
+          окружении. Сам шаблон статьи не заменяет фактический прогон версий.
+        </p>
+      </section>
+
+      <section>
+        <h2>Кэширование: что сохраняется, а что нет</h2>
+        <p>
+          Для кэширования важна повторяемая структура префикса. Базовые инструкции держите
+          неизменными и добавляйте динамические напоминания после них. Не вставляйте
+          случайные идентификаторы, текущую дату или отладочные данные в начало системного
+          текста.
+        </p>
+        <p>
+          Напоминание, добавленное в середину пользовательского диалога, всё равно меняет
+          системный блок последующих запросов. Поэтому оно может инвалидировать часть
+          кэшируемого префикса — это зависит от конкретной схемы кэширования и настроек
+          провайдера. Не обещайте cache hit только потому, что базовая инструкция не
+          изменилась; проверяйте фактические метрики и заголовки вашего endpoint.
+        </p>
+      </section>
+
+      <section>
+        <h2>Типовые ошибки</h2>
+        <ul>
+          <li>
+            <strong>Добавлять <code>system</code> в середину <code>messages</code>.</strong>
+            Это смешивает внутреннюю модель приложения с транспортным форматом провайдера.
+          </li>
+          <li>
+            <strong>Сортировать напоминания по тексту.</strong>
+            Алфавитный порядок не отражает порядок появления. Используйте sequence number
+            или надёжный timestamp.
+          </li>
+          <li>
+            <strong>Менять базовую инструкцию на каждом шаге.</strong>
+            Динамические данные должны быть отделены от стабильного префикса.
+          </li>
+          <li>
+            <strong>Проверять только итоговый текст.</strong>
+            Ответ может выглядеть корректно даже при неправильной сериализации. Логируйте
+            безопасный нормализованный payload.
+          </li>
+          <li>
+            <strong>Сохранять секреты в fixture.</strong>
+            Фиктивному endpoint обычно достаточно локального URL; ключи и реальные данные
+            в тестах не нужны.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Ограничения схемы</h2>
+        <p>
+          Схема сохраняет порядок и смысл напоминаний, но не превращает Anthropic API в
+          протокол с произвольными системными сообщениями между репликами. Если напоминание
+          должно действовать только после конкретного сообщения, обозначьте границу в
+          системном блоке или добавьте структурированную метку в историю.
+        </p>
+        <p>
+          При сжатии истории пересобирайте системный блок из оставшихся событий, а не
+          копируйте старую строку целиком. Иначе удалённое напоминание может незаметно
+          вернуться в следующий запрос.
+        </p>
+      </section>
+
+      <footer class="reading-footer">
+        <p>
+          Дополнительные материалы:
+          <a href="guides.html">все практические гайды</a> и
+          <a href="glossary.html">глоссарий терминов</a>.
+        </p>
+      </footer>
+<aside class="service-note" aria-label="Связаться по проекту">
+  <div class="service-note__copy">
+    <p class="service-note__label">Связь с Agent Lab</p>
+    <p class="service-note__title">Внедрим такой контур в ваш процесс</p>
+    <p class="service-note__text">Напишите инженеру Agent Lab в Telegram: опишите задачу, бота или интеграцию — предложим пилот с проверками и понятными границами.</p>
+  </div>
+  <a class="service-note__link" href="https://t.me/msrzn007?utm_source=journal&amp;utm_medium=article&amp;utm_campaign=service_note" target="_blank" rel="noopener">Написать в Telegram
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 13 3M6 3h7v7"/></svg>
+  </a>
+</aside>
+<aside class="service-note service-note--sitevisor" aria-label="Экспресс-аудит сайта">
+  <div class="service-note__copy">
+    <p class="service-note__label">SiteVisor</p>
+    <p class="service-note__title">Проверьте техническое состояние и готовность вашего сайта к рекламе</p>
+    <p class="service-note__text">Экспресс-аудит на SiteVisor.pro: индексация, скорость, разметка, аналитика и точки конверсии.</p>
+  </div>
+  <a class="service-note__link" href="https://sitevisor.pro/?utm_source=journal&amp;utm_medium=article&amp;utm_campaign=leadmagnet" target="_blank" rel="noopener">Экспресс-аудит на SiteVisor.pro
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 13 3M6 3h7v7"/></svg>
+  </a>
+</aside>
+</article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <span>Agent Lab Journal</span>
+      <a href="guides.html">Гайды</a>
+      <a href="glossary.html">Глоссарий</a>
+    </div>
+  </footer>
+</body>
+</html>
