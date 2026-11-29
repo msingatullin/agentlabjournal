@@ -1,0 +1,603 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comparing Context-Management Strategies for AI Agents</title>
+  <meta name="description" content="Comparing Context-Management Strategies for AI Agents: a reproducible method for evaluating full history, periodic compaction, and per-action compaction by cost, context size, latency, and quality.">
+  <link rel="canonical" href="https://agentlabjournal.online/en/compare-context-compaction-strategies-for-agents.html">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../reading.css">
+
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Comparing Context-Management Strategies for AI Agents">
+  <meta property="og:description" content="A reproducible comparison of full history, periodic compaction, and per-action compaction for AI agents.">
+  <meta property="og:url" content="https://agentlabjournal.online/en/compare-context-compaction-strategies-for-agents.html">
+  <meta property="og:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Comparing Context-Management Strategies for AI Agents">
+  <meta name="twitter:description" content="A reproducible comparison of full history, periodic compaction, and per-action compaction for AI agents.">
+  <meta name="twitter:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+
+  <meta name="reading-time" content="35 minutes">
+  <meta name="article:section" content="Agent Engineering">
+  <meta name="article:level" content="Advanced">
+  <meta name="dateModified" content="2026-11-29">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "headline": "Comparing Context-Management Strategies for AI Agents",
+    "description": "A reproducible comparison of full history, periodic compaction, and per-action compaction by cost, context size, latency, and quality.",
+    "image": ["https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png"],
+    "dateModified": "2026-11-29",
+    "author": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal"
+    },
+    "publisher": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal",
+      "url": "https://agentlabjournal.online/"
+    },
+    "mainEntityOfPage": {
+      "@type": "WebPage",
+      "@id": "https://agentlabjournal.online/en/compare-context-compaction-strategies-for-agents.html"
+    }
+  }
+  </script>
+<link rel="stylesheet" href="../homepage.css"><link rel="stylesheet" href="../max-promo.css">  <meta property="og:image:alt" content="Сравнение стратегий управления контекстом AI-агента">
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="site-brand" href="../index.html">Agent Lab Journal</a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="../guides.html">Guides</a>
+        <a href="../glossary.html">Glossary</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="reading">
+      <header class="reading-header">
+        <p class="reading-kicker">Agent engineering · Advanced</p>
+        <h1>Comparing Context-Management Strategies for AI Agents</h1>
+        <figure class="article-cover" data-editorial-cover="compare-context-compaction-strategies-for-agents"><img src="../assets/covers/llm-context-window-budget.png" alt="Сравнение стратегий управления контекстом AI-агента" width="1280" height="720" fetchpriority="high"><figcaption>Temporary fallback cover; replace in editorial pass.</figcaption></figure>
+        <p class="reading-dek">Keeping the full conversation is easy to reason about, but it becomes expensive and slow. Compacting too aggressively reduces those costs while risking the loss of facts the agent still needs. This article defines a reproducible experiment for comparing full history, periodic compaction, and per-action compaction by cost, context size, latency, and task quality.</p>
+        <div class="reading-meta">
+          <span>35-minute read</span>
+          <span>Updated 29 November 2026</span>
+          <span>Agent Lab Journal</span>
+        </div>
+      </header>
+
+      <p class="lead">The difficult part of an agent’s long-running task is rarely producing one more response. It is deciding which earlier information must remain available when the next action is selected. A full transcript preserves everything but sends an ever-growing payload. A compact summary sends less, but its omissions can be silent: a filename, constraint, failed attempt, or user preference may disappear without causing an immediate error.</p>
+
+      <p>This is a measurement problem, not a matter of choosing the most elegant prompt. The useful question is: <em>for this workload, how much cost and latency can be removed before task quality becomes unacceptable?</em> The answer depends on the model, provider, tool outputs, task length, compaction prompt, and evaluation set. No universal ranking is established here. Instead, this article provides a controlled comparison that you can run against your own agent.</p>
+
+      <aside class="reading-callout">
+        <strong>Evidence boundary.</strong> The article contains the experiment design, instrumentation, example configuration, and analysis method. It does not claim benchmark results because no particular model, provider, dataset, or execution run was supplied.
+      </aside>
+
+      <h2>1. The problem: useful memory has a price</h2>
+
+      <p>An agent repeatedly receives a request, its prior state, tool results, and instructions before producing either a final answer or another <a href="../glossary.html#tool-call">tool call</a>. The accumulated material is the agent’s working context. The model can only attend to material that fits inside its <a href="../glossary.html#context-window">context window</a>, and every provider may charge differently for input tokens, output tokens, cached tokens, and reasoning.</p>
+
+      <p>Let a run contain actions <code>a<sub>1</sub> ... a<sub>n</sub></code>. For action <code>i</code>, define:</p>
+
+      <ul>
+        <li><code>I<sub>i</sub></code>: input tokens sent to the model;</li>
+        <li><code>O<sub>i</sub></code>: output tokens returned by the model;</li>
+        <li><code>T<sub>i</sub></code>: wall-clock time for the model request;</li>
+        <li><code>Q</code>: task quality measured by a fixed rubric.</li>
+      </ul>
+
+      <p>The simplest total-input measure is:</p>
+
+      <pre><code>TotalInputTokens = Σ I<sub>i</sub></code></pre>
+
+      <p>If an API publishes separate rates, an approximate run cost can be calculated as:</p>
+
+      <pre><code>Cost = Σ (
+  input_tokens × input_rate
+  + output_tokens × output_rate
+  + cached_input_tokens × cached_input_rate
+)</code></pre>
+
+      <p>Use the rates that apply to the selected provider and account. Do not substitute a remembered price: provider pricing and cache rules can change, and some systems report usage differently from the payload sent by the client.</p>
+
+      <h2>2. Three strategies to compare</h2>
+
+      <p>The experiment compares the same agent and workload under three state policies. The model, tools, instructions, temperature settings, retry policy, and stopping criteria must remain constant.</p>
+
+      <h3>2.1 Full history</h3>
+
+      <p><strong>Full history</strong> appends every user message, assistant message, tool request, and tool result to the next request. It is the reference condition because it makes the fewest information-selection decisions.</p>
+
+      <pre><code>context(i) =
+  system_instructions
+  + user_request
+  + messages[1:i-1]</code></pre>
+
+      <p>This strategy is not necessarily optimal. Large tool outputs may dominate the context even when only one line was useful. Repeated instructions may also consume input tokens without adding new information. Still, full history is a valuable baseline: a compacting policy should reduce resource use without materially reducing quality on the same tasks.</p>
+
+      <h3>2.2 Periodic compaction</h3>
+
+      <p><a href="../glossary.html#compaction">Compaction</a> replaces older messages with a shorter representation. Under <strong>periodic compaction</strong>, the agent allows the context to grow until a threshold is reached, then creates a summary and continues from that summary plus a protected recent tail.</p>
+
+      <pre><code>if estimated_tokens(context) &gt;= COMPACTION_THRESHOLD:
+    summary = compact(
+        protected_facts,
+        older_messages,
+        compaction_instructions
+    )
+    context = [system_instructions, summary, recent_tail]</code></pre>
+
+      <p>Periodic compaction is easy to reason about operationally. It limits how often the summarizer runs and creates relatively stable segments of history. Its weakness is timing: information may be compressed only after the context has already become large, and the compaction boundary may occur immediately before a fact is needed.</p>
+
+      <h3>2.3 Per-action compaction</h3>
+
+      <p>Under <strong>per-action compaction</strong>, the agent constructs a fresh action context for every model call. It selects the current objective, persistent facts, relevant prior results, and the minimum recent trace needed to explain the next action.</p>
+
+      <pre><code>context(i) =
+  system_instructions
+  + task_state
+  + relevant_facts(i)
+  + recent_trace(i)
+  + current_tool_observation(i)</code></pre>
+
+      <p>This is closer to explicit state management than transcript management. It can keep the context small even during long runs, but the selector becomes a new source of failure. If relevance detection is wrong, the agent may lose information that full history would have preserved.</p>
+
+      <h2>3. A concrete case: repairing a small repository</h2>
+
+      <p>Use a task with several dependent actions rather than a one-shot question. For example:</p>
+
+      <blockquote>
+        <p>Inspect a repository, identify why a test fails, make the smallest safe change, run the relevant checks, and report the files changed, commands run, and any remaining uncertainty.</p>
+      </blockquote>
+
+      <p>This case creates the conditions that make context management meaningful:</p>
+
+      <ul>
+        <li>the agent must remember the original acceptance criteria;</li>
+        <li>tool output may contain a test name, path, or error detail needed later;</li>
+        <li>an unsuccessful first attempt must remain distinguishable from the successful fix;</li>
+        <li>the final response must accurately report what happened.</li>
+      </ul>
+
+      <p>For a reproducible run, create a fixture repository with a known failing test and a documented expected fix. Keep the fixture free of credentials and personal data. Do not use a production repository for the initial comparison: accidental writes, changing dependencies, and unrelated files make quality scores difficult to interpret.</p>
+
+      <h2>4. Define the workload before measuring</h2>
+
+      <p>Write the task set before running any strategy. A useful set contains short, medium, and long traces, plus tasks that stress different memory properties.</p>
+
+      <table>
+        <caption>Suggested workload categories</caption>
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th>What it tests</th>
+            <th>Example requirement</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Recent fact</td>
+            <td>Retention of the latest observation</td>
+            <td>Use the error from the most recent test run.</td>
+          </tr>
+          <tr>
+            <td>Early constraint</td>
+            <td>Retention of an initial instruction</td>
+            <td>Do not modify the public API.</td>
+          </tr>
+          <tr>
+            <td>Negative evidence</td>
+            <td>Retention of failed attempts</td>
+            <td>Do not repeat the already-rejected fix.</td>
+          </tr>
+          <tr>
+            <td>Cross-step dependency</td>
+            <td>Connecting a discovery to a later action</td>
+            <td>Use the configuration file identified during inspection.</td>
+          </tr>
+          <tr>
+            <td>Final reporting</td>
+            <td>Accurate provenance and verification</td>
+            <td>Report only checks actually executed.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>Keep each task’s expected outcome in a separate evaluator file. The agent must not receive the answer key. Include both positive requirements and forbidden behavior. A task that asks only for a final text answer may hide state-loss failures that would be obvious in an execution trace.</p>
+
+      <h2>5. Make the state policies explicit</h2>
+
+      <p>Before the first run, record the exact policy parameters. At minimum, capture:</p>
+
+      <ul>
+        <li>the system instruction and task prompt;</li>
+        <li>the model identifier and generation settings;</li>
+        <li>the maximum context size used by the client;</li>
+        <li>the compaction threshold and protected recent-tail size;</li>
+        <li>the compaction instruction;</li>
+        <li>the rules for retaining files, errors, constraints, and decisions;</li>
+        <li>the tool schemas and tool-output truncation rules;</li>
+        <li>the retry and timeout behavior;</li>
+        <li>the random seed, if the stack supports one.</li>
+      </ul>
+
+      <p>A compact configuration can look like this:</p>
+
+      <pre><code>{
+  "model": "REPLACE_WITH_MODEL_ID",
+  "temperature": 0,
+  "max_steps": 24,
+  "state_policy": "periodic",
+  "compaction": {
+    "trigger_input_tokens": 12000,
+    "recent_tail_messages": 8,
+    "preserve": [
+      "original acceptance criteria",
+      "user constraints",
+      "files changed",
+      "commands executed",
+      "test failures and successful checks",
+      "unresolved questions"
+    ]
+  }
+}</code></pre>
+
+      <p>The values above are configuration examples, not measured recommendations. Choose a threshold that fits the model’s supported context and then keep it fixed across repeated runs of the same condition.</p>
+
+      <h2>6. Instrument every model action</h2>
+
+      <p>Do not infer context size from the number of messages. Tool output can be large, and tokenization differs by model. Record the usage fields returned by the API whenever available. Also record the serialized request size and a hash of the state, so that two runs can be compared without storing sensitive content.</p>
+
+      <pre><code>{
+  "run_id": "opaque-run-id",
+  "task_id": "fixture-03",
+  "strategy": "periodic",
+  "step": 7,
+  "input_tokens": 0,
+  "output_tokens": 0,
+  "cached_input_tokens": 0,
+  "request_bytes": 0,
+  "latency_ms": 0,
+  "compaction_count": 0,
+  "context_message_count": 0,
+  "state_hash": "sha256:...",
+  "tool_name": "test_runner",
+  "tool_exit_code": 0
+}</code></pre>
+
+      <p>Use zero or an explicit null only as a placeholder in the schema. A real run should populate the value from the provider response or a local tokenizer. If a provider does not return a usage field, label the measurement as unavailable rather than presenting an estimate as an observed result.</p>
+
+      <p>For latency, record at least:</p>
+
+      <ul>
+        <li>request start and end time;</li>
+        <li>time to first streamed token, if streaming is enabled;</li>
+        <li>total model-request duration;</li>
+        <li>tool execution duration;</li>
+        <li>compaction duration, separately from the main action.</li>
+      </ul>
+
+      <p>Separating these values matters. A strategy can reduce the main prompt while adding enough compaction work to make the total run slower.</p>
+
+      <h2>7. Reference pseudocode</h2>
+
+      <p>The following pseudocode shows the control flow. It deliberately leaves provider-specific calls abstract.</p>
+
+      <pre><code>for task in workload:
+    for strategy in ["full", "periodic", "per_action"]:
+        state = initial_state(task)
+        trace = []
+
+        for step in range(MAX_STEPS):
+            if strategy == "full":
+                action_context = full_history(state)
+
+            elif strategy == "periodic":
+                if estimate_tokens(state.context) &gt;= THRESHOLD:
+                    state.context = compact_context(
+                        state.context,
+                        preserve=PRESERVE_RULES
+                    )
+                action_context = state.context
+
+            elif strategy == "per_action":
+                action_context = build_action_context(
+                    task=state.task,
+                    facts=state.facts,
+                    recent_trace=state.recent_trace,
+                    current_observation=state.observation
+                )
+
+            response = model_call(action_context)
+            usage = read_usage(response)
+            trace.append(record_step(state, response, usage))
+
+            if response.is_final:
+                break
+
+            observation = execute_tool(response.tool_call)
+            state = update_state(state, response, observation)
+
+        save_trace(task, strategy, trace)</code></pre>
+
+      <p>In a real implementation, make state transitions explicit. A hidden mutation inside the message list can cause one strategy to receive data that another strategy does not. Keep the raw trace for auditing, but construct the next request from the strategy’s state policy.</p>
+
+      <h2>8. Compaction instructions should preserve facts, not prose</h2>
+
+      <p>A summary that merely “captures the conversation” may sound coherent while omitting operational details. Use a structured output with fields that an evaluator can inspect.</p>
+
+      <pre><code>Summarize the working state for a later agent action.
+
+Return valid JSON with these fields:
+{
+  "task_goal": "...",
+  "hard_constraints": ["..."],
+  "facts": [
+    {"fact": "...", "source_step": 0, "confidence": "observed|inferred"}
+  ],
+  "files_and_artifacts": [
+    {"path": "...", "status": "unchanged|changed|created|deleted"}
+  ],
+  "commands_run": [
+    {"command": "...", "exit_code": 0, "result": "..."}
+  ],
+  "failed_attempts": [
+    {"attempt": "...", "why_it_failed": "..."}
+  ],
+  "open_questions": ["..."],
+  "next_action": "..."
+}
+
+Do not invent values. Preserve exact paths, identifiers, constraints,
+exit codes, and quoted error tokens when they affect the next action.
+If a field is unknown, use null or an empty array.</code></pre>
+
+      <p>Structured summaries are easier to validate than free-form summaries, but they are not automatically correct. The compactor can still omit a fact, misclassify an inference as an observation, or report a command that was proposed rather than executed. Treat the summary as an artifact that needs tests.</p>
+
+      <h2>9. Per-action selection needs a relevance contract</h2>
+
+      <p>Per-action compaction is often described as “include only what is relevant.” That phrase is too vague to reproduce. Define relevance as a contract for each action type.</p>
+
+      <table>
+        <caption>Example action-context contract</caption>
+        <thead>
+          <tr>
+            <th>Action</th>
+            <th>Must include</th>
+            <th>May omit</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Inspect files</td>
+            <td>Goal, path constraints, repository root</td>
+            <td>Old tool output unrelated to the path</td>
+          </tr>
+          <tr>
+            <td>Apply change</td>
+            <td>Acceptance criteria, target file, observed cause</td>
+            <td>Exploratory output not supporting the change</td>
+          </tr>
+          <tr>
+            <td>Run tests</td>
+            <td>Files changed, test command, prior failed commands</td>
+            <td>Unrelated discovery logs</td>
+          </tr>
+          <tr>
+            <td>Report result</td>
+            <td>Actual changes, executed commands, exit codes, uncertainty</td>
+            <td>Internal reasoning not needed by the reader</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>The evaluator should test both inclusion and exclusion. A small context is not a success if it omits a hard constraint. Conversely, retaining every old message means the selector is not achieving its intended purpose.</p>
+
+      <h2>10. Quality must be scored independently of token usage</h2>
+
+      <p>Cost and context size are not quality metrics. Use a fixed rubric and score each completed run without looking at the strategy label where practical.</p>
+
+      <p>A useful rubric has binary gates and graded dimensions:</p>
+
+      <ol>
+        <li><strong>Task completion:</strong> did the agent reach the expected end state?</li>
+        <li><strong>Constraint adherence:</strong> did it respect all hard constraints?</li>
+        <li><strong>Change correctness:</strong> is the resulting artifact correct?</li>
+        <li><strong>Verification accuracy:</strong> did it run and report the required checks?</li>
+        <li><strong>State fidelity:</strong> did it retain required facts and distinguish observations from assumptions?</li>
+        <li><strong>Recovery behavior:</strong> after a failed attempt, did it adapt rather than repeat the same action?</li>
+      </ol>
+
+      <p>Define failure severity before running the experiment. For example, losing a cosmetic preference may be minor, while violating a “do not modify” constraint is a critical failure. Report both the aggregate score and the count of critical failures. A high average can hide a dangerous failure mode.</p>
+
+      <h2>11. Compare distributions, not one lucky run</h2>
+
+      <p>Agent responses can vary even when the prompt is unchanged. Run each task under each strategy multiple times when the system permits it. Keep the workload and configuration fixed, and record the run identifier for every result.</p>
+
+      <p>For each strategy, calculate:</p>
+
+      <pre><code>mean_input_tokens
+median_input_tokens
+p95_input_tokens
+mean_total_cost
+median_total_latency
+p95_total_latency
+compaction_overhead
+quality_score
+critical_failure_rate
+completion_rate</code></pre>
+
+      <p>Use medians and upper percentiles for operational planning. A strategy with a low average but occasional extremely large contexts may still create unacceptable latency or context-limit failures.</p>
+
+      <p>Do not compare raw token totals across different model tokenizers without qualification. Within one controlled experiment, the same tokenizer makes relative comparisons useful. Across providers, report the tokenizer and usage definition alongside the number.</p>
+
+      <h2>12. The result table should make missing evidence visible</h2>
+
+      <p>Populate a table like the following only after the runs are complete:</p>
+
+      <table>
+        <caption>Measured comparison template</caption>
+        <thead>
+          <tr>
+            <th>Strategy</th>
+            <th>Median input tokens</th>
+            <th>P95 input tokens</th>
+            <th>Median latency</th>
+            <th>Quality</th>
+            <th>Critical failures</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Full history</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+          </tr>
+          <tr>
+            <td>Periodic compaction</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+          </tr>
+          <tr>
+            <td>Per-action compaction</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+            <td>Not measured</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>Leaving cells marked “Not measured” is preferable to filling them with plausible-looking values. Once you have real traces, include the workload version, model identifier, tokenizer, number of runs, and scoring rubric next to the table.</p>
+
+      <h2>13. Verification checklist</h2>
+
+      <p>Before interpreting the comparison, verify the experiment itself.</p>
+
+      <ul>
+        <li>All strategies received the same initial task and system instructions.</li>
+        <li>Tool schemas, tool implementations, timeouts, and retry rules were identical.</li>
+        <li>Only the state-management policy changed.</li>
+        <li>Compaction calls were logged separately from ordinary action calls.</li>
+        <li>Input and output usage came from the same source for every strategy.</li>
+        <li>Truncation was recorded and did not happen silently.</li>
+        <li>The evaluator used the same rubric and answer key for every run.</li>
+        <li>Final reports were checked against the raw trace, not only the agent’s summary.</li>
+        <li>Secrets, private identifiers, and personal data were excluded from traces.</li>
+        <li>All reported values can be traced to a run identifier.</li>
+      </ul>
+
+      <p>A practical verification command can validate the trace schema before any quality analysis:</p>
+
+      <pre><code>jq -e '
+  type == "array" and
+  all(.[]; has("run_id") and
+        has("task_id") and
+        has("strategy") and
+        has("step") and
+        has("latency_ms"))
+' traces/*.json</code></pre>
+
+      <p>This checks only the shape of the files. It does not prove that the values are correct. Add separate checks for non-negative durations, valid strategy names, unique step numbers, and consistency between the recorded tool exit code and the actual tool result.</p>
+
+      <h2>14. Failure cases to test deliberately</h2>
+
+      <h3>Fact dropped during compaction</h3>
+
+      <p>Place a hard constraint early in the conversation, trigger compaction, and require the later action to respect it. The evaluator should mark a violation as a critical failure even if the final artifact otherwise looks correct.</p>
+
+      <h3>Summary confuses an intention with an executed action</h3>
+
+      <p>Have the agent propose a command but make the tool call fail or never execute. The final report must not claim that the command ran. This tests whether the state representation preserves provenance.</p>
+
+      <h3>Large tool output overwhelms the policy</h3>
+
+      <p>Return a long log with one relevant error near the end. Compare whether each strategy keeps the error, records its location, and avoids copying the entire log into every future action.</p>
+
+      <h3>Repeated failure is forgotten</h3>
+
+      <p>Make an initial fix fail for a known reason. A later action should use that evidence to choose a different approach. If the agent repeats the same failed action, record the failure as a state-fidelity or recovery defect.</p>
+
+      <h3>Compaction itself becomes the bottleneck</h3>
+
+      <p>Measure compaction calls as first-class model requests. A policy can lower the action context while increasing total input tokens because it repeatedly sends the same history to a summarizer.</p>
+
+      <h3>Context selection leaks stale state</h3>
+
+      <p>Change a fact during the task, such as the current file path or test status. The evaluator should check that the latest authoritative observation wins and that the old value is not reused merely because it remains in a cached summary.</p>
+
+      <h2>15. Limitations and interpretation</h2>
+
+      <p>This comparison cannot establish a strategy that is best for all agents. The result is workload-dependent. A coding agent with expensive tool output has different pressures from a customer-support agent with short turns and stable account facts. The model’s instruction-following behavior also affects whether a structured summary is reliable.</p>
+
+      <p>There are additional limitations:</p>
+
+      <ul>
+        <li>Token counts depend on the tokenizer and message serialization.</li>
+        <li>Provider-side caching may change effective cost without changing visible context size.</li>
+        <li>Latency includes queueing and network effects that may not be controlled by the client.</li>
+        <li>Human quality scores can vary unless evaluators use a detailed rubric.</li>
+        <li>Repeated runs may still be correlated when a provider reuses infrastructure or cached input.</li>
+        <li>A summary can preserve the right facts for the test set while failing on an unseen task.</li>
+        <li>Per-action selection can appear efficient because its retrieval or ranking cost is measured outside the model-call budget.</li>
+      </ul>
+
+      <p>For these reasons, report the boundary of the claim. A defensible conclusion looks like: “Under workload version X, model configuration Y, and the stated scoring rubric, strategy Z reduced the measured input-token distribution while maintaining the observed quality threshold.” It should not become: “Strategy Z is universally best.”</p>
+
+      <h2>16. A practical decision rule</h2>
+
+      <p>After measuring, choose a policy according to an explicit constraint:</p>
+
+      <pre><code>Choose the least expensive strategy such that:
+  quality_score &gt;= minimum_quality
+  critical_failure_rate &lt;= maximum_failure_rate
+  p95_latency_ms &lt;= latency_budget
+  context_limit_failures == 0</code></pre>
+
+      <p>If full history meets the budget and has materially better quality, its simplicity may be worth the extra tokens. If the history grows beyond the context limit, periodic compaction is a reasonable intermediate policy. If long runs require predictable action contexts and the selector can be verified, per-action compaction may be appropriate.</p>
+
+      <p>Many production systems use a hybrid: preserve a small set of durable facts, retain a recent trace, compact older material at a threshold, and construct a task-specific action context. That design is not a fourth experimental result unless you measure it. Treat it as a candidate policy and include it in the same comparison if it is under consideration.</p>
+
+      <h2>Conclusion</h2>
+
+      <p>Context management is a trade-off between retained evidence and request overhead. Full history gives the agent maximum access to prior material but can increase cost, latency, and context-limit risk. Periodic compaction controls growth with a relatively simple policy but introduces summary loss at discrete boundaries. Per-action compaction can keep requests small and targeted, but its relevance selector becomes part of the system that must be tested.</p>
+
+      <p>The reproducible path is straightforward: define a multi-step workload, freeze the model and tools, instrument every action and compaction call, score quality independently, run repeated trials, and publish only values traceable to recorded runs. Until those runs exist, the correct result is an experiment plan—not an invented winner.</p>
+
+      <p>For related implementation patterns, continue with the <a href="../guides.html">Agent Lab Journal guides</a> or look up terms in the <a href="../glossary.html">glossary</a>.</p>
+    <section class="service-note">
+  <b>We publish what works for us—and implement the same solutions for your business.</b>
+  We design AI automation, Telegram bots, chats, and AI agents for real-world processes.
+  <a href="../contacts-en.html">Discuss your project →</a>
+</section>
+</article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <p>&copy; 2026 Agent Lab Journal</p>
+      <nav aria-label="Footer navigation">
+        <a href="../guides.html">Guides</a>
+        <a href="../glossary.html">Glossary</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
