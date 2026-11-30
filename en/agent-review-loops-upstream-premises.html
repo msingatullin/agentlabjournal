@@ -1,0 +1,609 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>When AI Review Loops: Finding the Root Cause Instead of Adding Guards</title>
+  <meta name="description" content="When AI Review Loops: Finding the Root Cause Instead of Adding Guards. A reproducible method for preserving review history, eliminating duplicate findings, and validating architectural fixes.">
+  <link rel="canonical" href="https://agentlabjournal.online/en/agent-review-loops-upstream-premises.html">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../reading.css">
+
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="When AI Review Loops: Finding the Root Cause Instead of Adding Guards">
+  <meta property="og:description" content="A practical, evidence-bounded method for diagnosing repeated AI review findings and fixing flawed architectural premises.">
+  <meta property="og:url" content="https://agentlabjournal.online/en/agent-review-loops-upstream-premises.html">
+  <meta property="og:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+  <meta property="og:site_name" content="Agent Lab Journal">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="When AI Review Loops: Finding the Root Cause Instead of Adding Guards">
+  <meta name="twitter:description" content="How to tell whether repeated AI review findings indicate a missing guard or a flawed architectural premise.">
+  <meta name="twitter:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+
+  <meta name="reading-time" content="30 minutes">
+  <meta name="article:section" content="Engineering">
+  <meta name="article:level" content="Advanced">
+  <meta name="article:published_time" content="2026-11-30">
+  <meta name="article:modified_time" content="2026-11-30">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "headline": "When AI Review Loops: Finding the Root Cause Instead of Adding Guards",
+    "description": "A practical, evidence-bounded method for diagnosing repeated AI review findings and fixing flawed architectural premises.",
+    "image": ["https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png"],
+    "dateModified": "2026-11-30",
+    "author": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal"
+    },
+    "publisher": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal",
+      "url": "https://agentlabjournal.online"
+    },
+    "mainEntityOfPage": {
+      "@type": "WebPage",
+      "@id": "https://agentlabjournal.online/en/agent-review-loops-upstream-premises.html"
+    }
+  }
+  </script>
+<link rel="stylesheet" href="../homepage.css"><link rel="stylesheet" href="../max-promo.css">  <meta property="og:image:alt" content="Когда AI-ревью зацикливается: поиск первопричины вместо новых guard’ов">
+</head>
+<body>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="site-header__brand" href="../index.html">Agent Lab Journal</a>
+      <nav class="site-nav" aria-label="Primary navigation">
+        <a href="../guides.html">Guides</a>
+        <a href="../glossary.html">Glossary</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="reading">
+      <header class="reading-header">
+        <p class="reading-kicker">Engineering practice · Advanced</p>
+        <h1>When AI Review Loops: Finding the Root Cause Instead of Adding Guards</h1>
+        <figure class="article-cover" data-editorial-cover="agent-review-loops-upstream-premises"><img src="../assets/covers/llm-context-window-budget.png" alt="Когда AI-ревью зацикливается: поиск первопричины вместо новых guard’ов" width="1280" height="720" fetchpriority="high"><figcaption>Temporary fallback cover; replace in editorial pass.</figcaption></figure>
+        <p class="reading-dek">Repeated review findings are often treated as missing conditionals. Sometimes they are evidence that the system is built around the wrong ownership, state, or trust assumption. This guide shows how to distinguish the two without losing review history or counting the same defect repeatedly.</p>
+        <div class="reading-meta">
+          <span>30 min read</span>
+          <span>Updated 30 November 2026</span>
+          <span>Evidence-bounded practice</span>
+        </div>
+      </header>
+
+      <p class="lead">An AI reviewer that reports the same issue after several “fixes” is not necessarily being stubborn. The loop may be exposing a premise that every patch leaves intact. If a policy decision is made in the wrong layer, if one object owns state that belongs elsewhere, or if a workflow assumes an event is unique when it is delivered at least once, another guard can hide the symptom without changing the failure path.</p>
+
+      <p>The useful question is not “How many guards should we add?” It is: <strong>What invariant does the review keep trying to recover, and where should that invariant be made true?</strong></p>
+
+      <p>This article presents a repeatable method for answering that question. It uses a small, deliberately generic case rather than a claim about any particular customer system. The commands are examples you can adapt; no command shown here is presented as having been run against a production repository.</p>
+
+      <h2>What a review loop actually is</h2>
+
+      <p>A <a href="../glossary.html#ai-review-loop">review loop</a> is a sequence in which a finding is reported, a change is made, the change is reviewed again, and an equivalent or closely related finding returns. The key property is not that the wording is identical. The key property is that the same failure mechanism remains reachable.</p>
+
+      <p>A loop can be healthy. A reviewer may be correctly asking for a missing test, a missing error path, or a more precise boundary. It becomes diagnostically important when each patch:</p>
+
+      <ul>
+        <li>adds a local check without changing the data flow;</li>
+        <li>moves the finding to a neighboring function;</li>
+        <li>reduces the visible symptom but leaves the invalid state representable;</li>
+        <li>creates another exception path that the reviewer immediately flags; or</li>
+        <li>causes the same underlying issue to appear under several labels.</li>
+      </ul>
+
+      <p>Those patterns suggest a possible <a href="../glossary.html#architectural-premise">flawed architectural premise</a>: an assumption about ownership, ordering, identity, authority, or lifecycle that is inconsistent with the actual system.</p>
+
+      <h2>The distinction: missing guard versus wrong premise</h2>
+
+      <p>A missing guard usually has a narrow shape:</p>
+
+      <ol>
+        <li>An otherwise valid state transition has one unhandled input or boundary condition.</li>
+        <li>The correct owner of the rule is already clear.</li>
+        <li>Adding the check makes the invalid transition impossible or produces the intended failure.</li>
+        <li>The change does not require duplicating policy in several callers.</li>
+      </ol>
+
+      <p>A wrong premise has a broader shape:</p>
+
+      <ol>
+        <li>The rule is enforced in multiple places because no layer is authoritative.</li>
+        <li>The system represents states that should be impossible, then relies on callers to avoid them.</li>
+        <li>The patch changes symptoms but not the transition or ownership model.</li>
+        <li>Each new guard creates another ordering, retry, or consistency question.</li>
+        <li>The reviewer keeps finding the same invariant violated through a different path.</li>
+      </ol>
+
+      <p>The difference can be stated as a testable hypothesis:</p>
+
+      <blockquote>
+        <p><strong>Guard hypothesis:</strong> one reachable path lacks a local condition.</p>
+        <p><strong>Premise hypothesis:</strong> the system’s model permits or routes an invalid class of states, so multiple paths can violate the same invariant.</p>
+      </blockquote>
+
+      <p>Do not decide between these hypotheses from the review wording alone. Preserve the evidence and trace the invariant through the repository.</p>
+
+      <h2>A concrete case: duplicate side effects after retried events</h2>
+
+      <p>Consider this illustrative workflow:</p>
+
+      <ol>
+        <li>An external event says that an order is ready for fulfillment.</li>
+        <li>An event handler loads the order.</li>
+        <li>The handler calls a fulfillment service.</li>
+        <li>The handler records that the event was processed.</li>
+      </ol>
+
+      <p>The reviewer reports that the same event can trigger fulfillment twice. The first response adds a check:</p>
+
+      <pre><code>if (event.processed) {
+  return;
+}
+
+fulfillment.create(order);
+event.processed = true;</code></pre>
+
+      <p>A second review points out that two workers can read <code>processed = false</code> before either writes <code>true</code>. The next patch adds a lock around the check. A later review observes that the lock does not cover the external side effect, or that the lock is local to one process. Another patch checks the fulfillment provider before creating a request. The reviewer then asks what happens if the provider accepts the request but the response is lost.</p>
+
+      <p>These findings are related because the system assumes that “the handler ran once” is the same as “the side effect happened once.” That is not a safe assumption for a retried, at-least-once event flow.</p>
+
+      <p>The missing guard may be real in one location, but the recurring issue is more likely the premise that a mutable event flag can serve as the sole identity and transaction boundary for an external side effect.</p>
+
+      <h2>Preserve review history before changing code</h2>
+
+      <p>Review history is evidence. If each iteration overwrites the previous finding with “fixed,” the team loses the information needed to identify a loop.</p>
+
+      <p>For every finding, record a stable review record with at least:</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Field</th>
+            <th>Purpose</th>
+            <th>Example</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Finding ID</td>
+            <td>Stable identity across wording changes</td>
+            <td><code>REV-042</code></td>
+          </tr>
+          <tr>
+            <td>Observed invariant</td>
+            <td>What must remain true</td>
+            <td>One business operation per external event identity</td>
+          </tr>
+          <tr>
+            <td>Evidence</td>
+            <td>Specific path, state, test, or log</td>
+            <td>Two workers can pass the pre-check</td>
+          </tr>
+          <tr>
+            <td>Patch effect</td>
+            <td>What the change actually prevents</td>
+            <td>Stops sequential duplicate handling only</td>
+          </tr>
+          <tr>
+            <td>Residual path</td>
+            <td>How the issue can still occur</td>
+            <td>Concurrent workers and lost provider response</td>
+          </tr>
+          <tr>
+            <td>Disposition</td>
+            <td>Current decision</td>
+            <td>Open, accepted risk, duplicate, or resolved</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>A <a href="../glossary.html#finding-provenance">finding provenance</a> record should distinguish “the code changed” from “the invariant was validated.” Those are different claims.</p>
+
+      <p>A minimal line-oriented record can be kept in a review directory:</p>
+
+      <pre><code>{
+  "id": "REV-042",
+  "first_seen": "2026-11-30",
+  "invariant": "One fulfillment operation per event identity",
+  "evidence": [
+    "Handler checks a mutable processed flag before an external call",
+    "The flag is written only after the call returns"
+  ],
+  "attempts": [
+    {
+      "commit": "example-1",
+      "change": "Added processed pre-check",
+      "residual": "Concurrent workers can both pass"
+    }
+  ],
+  "status": "open",
+  "next_question": "Where is operation identity claimed atomically?"
+}</code></pre>
+
+      <p>The commit value above is illustrative. In a real repository, use the actual revision identifier and link to the relevant diff.</p>
+
+      <h2>Normalize findings before counting them</h2>
+
+      <p>AI review output often varies in wording. “Duplicate fulfillment,” “repeated webhook,” and “missing idempotency” may be three descriptions of one defect. Conversely, two similar-looking findings may concern different invariants.</p>
+
+      <p>Normalize each finding into five parts:</p>
+
+      <ol>
+        <li><strong>Trigger:</strong> what input, retry, race, or failure starts the path?</li>
+        <li><strong>State:</strong> what state exists before the operation?</li>
+        <li><strong>Transition:</strong> what action changes state or causes a side effect?</li>
+        <li><strong>Invariant:</strong> what must be true after all permitted interleavings?</li>
+        <li><strong>Evidence:</strong> which code, test, trace, or configuration supports the claim?</li>
+      </ol>
+
+      <p>For the case above:</p>
+
+      <pre><code>Trigger: the same event is delivered more than once
+State: no durable claim exists for the event's operation identity
+Transition: handler calls the external fulfillment API
+Invariant: one accepted operation for one business identity
+Evidence: check and mark are separate from the external call</code></pre>
+
+      <p>Two findings should be treated as duplicates only when they share the same invariant and failure mechanism. Similar nouns are not enough.</p>
+
+      <h2>Trace the invariant upstream</h2>
+
+      <p>The central technique is to move from the symptom toward the earliest point where the system could make the invariant true.</p>
+
+      <p>Start with the failing behavior, then ask:</p>
+
+      <ol>
+        <li>Who creates the identity of the operation?</li>
+        <li>Who decides whether the operation is allowed?</li>
+        <li>Who owns the durable state that records the decision?</li>
+        <li>Which boundary can retry, reorder, duplicate, or partially fail?</li>
+        <li>Can the invalid state be represented after the proposed patch?</li>
+      </ol>
+
+      <p>This is a search exercise, not a guessing exercise. Useful repository commands include:</p>
+
+      <pre><code># Find event entry points and processing markers
+rg -n "webhook|event|processed|handled|delivery" src tests
+
+# Find external side effects
+rg -n "createFulfillment|send|publish|charge|capture|enqueue" src
+
+# Find persistence boundaries and transaction usage
+rg -n "transaction|BEGIN|COMMIT|atomic|lock|unique|idempot" src migrations tests
+
+# Inspect the history of the relevant code
+git log --oneline --all -- src/path/to/handler
+git log -p --follow -- src/path/to/handler</code></pre>
+
+      <p>These commands show where to look; they do not prove that a repository has the required behavior. Evidence still needs to be read and connected into a path.</p>
+
+      <p>Draw the path in plain language before proposing a fix:</p>
+
+      <pre><code>delivery
+  -> parse event
+  -> derive operation identity
+  -> claim identity?
+  -> call external provider
+  -> persist provider result
+  -> acknowledge delivery</code></pre>
+
+      <p>If the claim is absent, or if two workers can claim the same identity, the root cause is upstream of the final “already processed” guard.</p>
+
+      <h2>Look for architectural smells that produce review loops</h2>
+
+      <p>A repeated finding is more likely to indicate a flawed premise when one or more of these smells is present.</p>
+
+      <h3>Policy is copied into callers</h3>
+
+      <p>If every caller must remember to check authorization, lifecycle, uniqueness, or ownership, the system has no authoritative enforcement point. Adding another caller guard may reduce one path while leaving the policy unenforceable elsewhere.</p>
+
+      <h3>State is recorded after an irreversible effect</h3>
+
+      <p>When a remote request, message publication, or financial action happens before durable local state is recorded, a lost response can create uncertainty. A later retry cannot know whether the effect happened. A local boolean cannot retroactively make the remote operation atomic.</p>
+
+      <h3>Identity is inferred from mutable fields</h3>
+
+      <p>Names, timestamps, current status, and mutable payload fields are poor substitutes for an operation identity. If retries must be recognized, the identity should be explicit and stable for the operation’s lifetime.</p>
+
+      <h3>Impossible states are easy to construct</h3>
+
+      <p>If constructors, repositories, or public methods can create objects that violate the domain’s basic rules, every consumer becomes a potential guard site. A local check is then compensation for an overly permissive model.</p>
+
+      <h3>Every fix adds another exception</h3>
+
+      <p>Exception paths are not automatically bad. The warning sign is a growing set of special cases that all explain why the normal state model cannot be trusted.</p>
+
+      <h2>Choose the correct root-cause level</h2>
+
+      <p>Not every repeated finding requires redesign. Classify the proposed change by the level at which it acts:</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Level</th>
+            <th>Typical change</th>
+            <th>Question to ask</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Input</td>
+            <td>Reject malformed payloads</td>
+            <td>Does valid input still reach an invalid state?</td>
+          </tr>
+          <tr>
+            <td>Boundary</td>
+            <td>Authenticate or authorize a request</td>
+            <td>Can another entry point bypass the same rule?</td>
+          </tr>
+          <tr>
+            <td>Domain</td>
+            <td>Make an invalid transition unrepresentable</td>
+            <td>Is the invariant enforced by the owner of the state?</td>
+          </tr>
+          <tr>
+            <td>Persistence</td>
+            <td>Add a uniqueness constraint or atomic claim</td>
+            <td>Does the storage operation match the concurrency requirement?</td>
+          </tr>
+          <tr>
+            <td>Integration</td>
+            <td>Use an idempotency key or reconciliation process</td>
+            <td>What happens when the remote result is unknown?</td>
+          </tr>
+          <tr>
+            <td>Operations</td>
+            <td>Retry, alert, or replay a message</td>
+            <td>Can recovery repeat the effect safely?</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>A guard at the wrong level may still pass a narrow test. The root-cause question is whether the rule remains true when another caller, worker, retry, or failure mode is introduced.</p>
+
+      <h2>Designing a root-level fix for the illustrative case</h2>
+
+      <p>For an at-least-once event flow, a stronger design separates operation identity, claim, side effect, and reconciliation.</p>
+
+      <p>One possible sequence is:</p>
+
+      <ol>
+        <li>Derive a stable operation key from the event’s identity and business operation.</li>
+        <li>Atomically insert or claim that key with a uniqueness constraint.</li>
+        <li>If the key is already completed, return a successful duplicate response.</li>
+        <li>If the key is in progress, follow the system’s explicit retry or lease policy.</li>
+        <li>Call the provider using the same stable idempotency key when supported.</li>
+        <li>Persist the provider result and the local operation state.</li>
+        <li>Reconcile ambiguous outcomes instead of blindly repeating the side effect.</li>
+      </ol>
+
+      <p>The exact implementation depends on the provider and storage system. The architectural improvement is that operation identity is explicit and the uncertainty boundary is acknowledged.</p>
+
+      <p>A conceptual schema might look like this:</p>
+
+      <pre><code>operation (
+  operation_key       unique not null,
+  event_id            not null,
+  kind                not null,
+  status              not null,
+  provider_reference,
+  attempt_count       not null,
+  last_error,
+  created_at          not null,
+  updated_at          not null
+)</code></pre>
+
+      <p>This is a design sketch, not a migration ready for deployment. Field names, constraints, leases, and recovery semantics must be adapted to the actual system.</p>
+
+      <h2>Validate fixes at the invariant level</h2>
+
+      <p>A patch is not root-cause validated because the original review sentence disappears. Validate the invariant against the failure modes that caused the loop.</p>
+
+      <p>For the example, a verification matrix could include:</p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Scenario</th>
+            <th>Expected property</th>
+            <th>Evidence to collect</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Sequential duplicate delivery</td>
+            <td>No second business operation</td>
+            <td>Operation record and provider reference</td>
+          </tr>
+          <tr>
+            <td>Concurrent duplicate delivery</td>
+            <td>Only one worker claims the operation</td>
+            <td>Database constraint result and worker traces</td>
+          </tr>
+          <tr>
+            <td>Failure before provider call</td>
+            <td>Retry remains safe</td>
+            <td>Operation state and retry behavior</td>
+          </tr>
+          <tr>
+            <td>Provider accepts, response is lost</td>
+            <td>Recovery does not create a second effect</td>
+            <td>Provider lookup or reconciliation evidence</td>
+          </tr>
+          <tr>
+            <td>Provider rejects</td>
+            <td>Failure is recorded without false completion</td>
+            <td>Stored status and error classification</td>
+          </tr>
+          <tr>
+            <td>Different event for same business operation</td>
+            <td>Identity policy is explicit</td>
+            <td>Key derivation and domain decision</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>Use tests that exercise interleavings, not only ordinary sequential calls. A test that invokes the handler twice in sequence does not establish safety against two workers reading the same state concurrently.</p>
+
+      <p>A useful assertion is not merely “the second call returns early.” It is “the system contains one accepted operation for the defined identity, regardless of delivery duplication.”</p>
+
+      <h2>Use review diffs as experiments</h2>
+
+      <p>Each patch in a loop is an experiment. Record what it changed and what it did not change.</p>
+
+      <pre><code>Hypothesis:
+  A processed flag prevents duplicate fulfillment.
+
+Change:
+  Add a pre-check and set the flag after the provider call.
+
+Observed result:
+  Sequential duplicate is suppressed.
+
+Unchanged assumption:
+  Check and side effect are not one atomic operation.
+
+New experiment:
+  Claim a unique operation key before the side effect,
+  then define recovery for an unknown provider result.</code></pre>
+
+      <p>This format prevents hindsight. It also helps reviewers discuss evidence instead of debating whether a patch “looks safer.”</p>
+
+      <p>When the same finding returns, compare the failure mechanism, not just the diff. If the mechanism is unchanged, stop adding local guards and reopen the premise.</p>
+
+      <h2>Failure cases and misleading signals</h2>
+
+      <h3>The reviewer repeats a valid finding because the patch is incomplete</h3>
+
+      <p>Repetition alone does not prove architectural failure. A finding may return because the first patch changed one caller but missed a second caller, omitted a required test, or introduced a regression. Confirm the path before escalating to redesign.</p>
+
+      <h3>The wording changes but the invariant does not</h3>
+
+      <p>Different language can hide one finding. Normalize by trigger, state, transition, invariant, and evidence. Do not count comments as independent defects until their mechanisms are distinct.</p>
+
+      <h3>A larger redesign hides the original defect</h3>
+
+      <p>Architectural changes can make review harder if they remove the original evidence. Keep the old finding linked to the new ownership or state model, and demonstrate which invariant is now enforced where.</p>
+
+      <h3>A database constraint is mistaken for complete idempotency</h3>
+
+      <p>A uniqueness constraint can prevent duplicate local records. It does not automatically prevent duplicate remote effects, especially when the remote call and local transaction cannot commit atomically.</p>
+
+      <h3>Retries are treated as exceptional</h3>
+
+      <p>In distributed workflows, retries are normal behavior. If correctness depends on a request arriving exactly once, the premise should be challenged before another guard is added.</p>
+
+      <h3>AI-generated confidence replaces evidence</h3>
+
+      <p>Statements such as “this is now safe” are not verification. Ask for the path, state transition, concurrency assumption, and test or operational evidence supporting the claim.</p>
+
+      <h2>A reproducible investigation workflow</h2>
+
+      <p>The following workflow is intentionally mechanical. It makes the investigation repeatable across languages and review tools.</p>
+
+      <h3>1. Freeze the finding history</h3>
+
+      <p>Export or copy each review result, preserving its timestamp, revision, location, and exact wording. Assign a stable ID if the tool does not provide one.</p>
+
+      <h3>2. Extract the invariant</h3>
+
+      <p>Rewrite each finding as a statement that could be true or false. Avoid vague labels such as “unsafe” or “needs validation.”</p>
+
+      <h3>3. Build the execution path</h3>
+
+      <p>Identify entry points, state reads, state writes, side effects, retries, and acknowledgment boundaries. Include alternate callers and background workers.</p>
+
+      <h3>4. Identify the owner</h3>
+
+      <p>Find the layer that has enough authority to enforce the invariant for all callers. If no layer has that authority, document the ownership gap as part of the defect.</p>
+
+      <h3>5. Write the premise explicitly</h3>
+
+      <p>Examples include:</p>
+
+      <ul>
+        <li>“This event is delivered once.”</li>
+        <li>“This status can only be changed by this handler.”</li>
+        <li>“The provider response always arrives.”</li>
+        <li>“All callers perform the same authorization check.”</li>
+        <li>“This mutable field uniquely identifies the operation.”</li>
+      </ul>
+
+      <p>Then mark each premise as guaranteed, assumed, or contradicted by evidence.</p>
+
+      <h3>6. Propose the smallest root-level change</h3>
+
+      <p>“Root-level” does not mean “largest.” It means the smallest change that makes the invariant true at its owner and closes the relevant alternate paths.</p>
+
+      <h3>7. Verify failure modes</h3>
+
+      <p>Test duplicates, concurrency, retries, partial failure, malformed input, alternate entry points, and recovery. Match each test to a previously recorded evidence gap.</p>
+
+      <h3>8. Re-review with history attached</h3>
+
+      <p>Ask the reviewer to assess the invariant and the verification matrix. Link the old finding to the new evidence rather than starting a fresh conversation with no context.</p>
+
+      <h2>How to tell whether the loop is closed</h2>
+
+      <p>A review loop is closed when all of the following are true:</p>
+
+      <ul>
+        <li>The finding has a stable identity and preserved history.</li>
+        <li>The invariant is stated precisely.</li>
+        <li>The failure mechanism is no longer reachable under the documented threat and failure model.</li>
+        <li>The authoritative owner enforces the rule for every relevant entry point.</li>
+        <li>Tests or other evidence cover the interleavings and partial failures that motivated the finding.</li>
+        <li>Residual risks are explicit rather than hidden behind a “fixed” label.</li>
+      </ul>
+
+      <p>A loop is not closed merely because the AI reviewer changes its wording, lowers severity, or stops mentioning one file.</p>
+
+      <h2>Limitations</h2>
+
+      <p>This method cannot infer an organization’s business policy. Whether two events represent one business operation or two legitimate operations is a domain decision. The article also does not prescribe a particular database, message broker, provider, programming language, or AI review tool.</p>
+
+      <p>Some distributed failures cannot be eliminated; they can only be made observable and recoverable. In those cases, the correct result may be an explicit reconciliation workflow and an accepted residual risk, not a claim of absolute exactly-once behavior.</p>
+
+      <p>Finally, review history is only as reliable as the evidence attached to it. A log line, generated summary, or passing unit test may be insufficient for a concurrency or integration claim. Record what was actually checked, what was simulated, and what remains unverified.</p>
+
+      <h2>Final checklist</h2>
+
+      <ul>
+        <li>Did we preserve every version of the finding?</li>
+        <li>Did we normalize repeated comments by invariant and failure mechanism?</li>
+        <li>Did we identify the earliest point where the invariant can be enforced?</li>
+        <li>Did we state the architectural premise that may be false?</li>
+        <li>Does the proposed guard change the state model or only hide one path?</li>
+        <li>Can concurrent workers, retries, and partial failures still violate the invariant?</li>
+        <li>Do tests validate the business property rather than one implementation detail?</li>
+        <li>Are unresolved assumptions and residual risks recorded?</li>
+      </ul>
+
+      <p>When AI review loops, treat repetition as a signal to inspect the model beneath the patch. A missing guard is local. A flawed premise repeats because the system keeps making the same invalid state or transition available. Preserving history, naming the invariant, tracing ownership, and verifying failure modes turns that repetition into useful architectural evidence.</p>
+
+      <p class="reading-next">Continue with the <a href="../guides.html">engineering guides</a> or look up terms in the <a href="../glossary.html">glossary</a>.</p>
+    <section class="service-note">
+  <b>We publish what works for us—and implement the same solutions for your business.</b>
+  We design AI automation, Telegram bots, chats, and AI agents for real-world processes.
+  <a href="../contacts-en.html">Discuss your project →</a>
+</section>
+</article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <p>Agent Lab Journal</p>
+      <nav aria-label="Footer navigation">
+        <a href="../guides.html">Guides</a>
+        <a href="../glossary.html">Glossary</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
