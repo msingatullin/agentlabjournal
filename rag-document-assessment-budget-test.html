@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Один оценщик или несколько: как проверить пользу LLM-фильтра в RAG</title>
+  <meta name="description" content="Один оценщик или несколько: как проверить пользу LLM-фильтра в RAG — практический протокол сравнения вариантов RAG с доверительными интервалами.">
+  <link rel="canonical" href="https://agentlabjournal.online/rag-document-assessment-budget-test.html">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="reading.css">
+
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Один оценщик или несколько: как проверить пользу LLM-фильтра в RAG">
+  <meta property="og:description" content="Практический протокол сравнения RAG без оценки, с одним оценщиком и с текущим стеком.">
+  <meta property="og:url" content="https://agentlabjournal.online/rag-document-assessment-budget-test.html">
+  <meta property="og:site_name" content="Agent Lab Journal">
+
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Один оценщик или несколько: как проверить пользу LLM-фильтра в RAG">
+  <meta name="twitter:description" content="Как проверить, улучшают ли дополнительные оценки документов качество RAG или только увеличивают число вызовов модели.">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "headline": "Один оценщик или несколько: как проверить пользу LLM-фильтра в RAG",
+    "description": "Практический протокол сравнения трёх вариантов RAG с одинаковыми пулами документов и доверительными интервалами.",
+    "url": "https://agentlabjournal.online/rag-document-assessment-budget-test.html",
+    "inLanguage": "ru",
+    "publisher": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal",
+      "url": "https://agentlabjournal.online/"
+    },
+    "author": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal"
+    }
+  }
+  </script>
+<link rel="stylesheet" href="homepage.css"><link rel="stylesheet" href="max-promo.css">  <meta property="og:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+  <meta property="og:image:alt" content="Один оценщик или несколько: как проверить пользу LLM-фильтра в RAG">
+  <meta name="twitter:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container">
+      <a class="site-brand" href="index.html">Agent Lab Journal</a>
+      <nav aria-label="Основная навигация">
+        <a href="guides.html">Гайды</a>
+        <a href="glossary.html">Глоссарий</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="reading">
+      <header class="reading-header">
+        <p class="reading-kicker">RAG · оценка качества · эксперимент</p>
+        <h1>Один оценщик или несколько: как проверить пользу LLM-фильтра в RAG</h1>
+        <figure class="article-cover" data-editorial-cover="rag-document-assessment-budget-test"><img src="assets/covers/llm-context-window-budget.png" alt="Один оценщик или несколько: как проверить пользу LLM-фильтра в RAG" width="1280" height="720" fetchpriority="high"><figcaption>Temporary fallback cover; replace in editorial pass.</figcaption></figure>
+        <div class="reading-meta">
+          <span>Уровень: средний</span>
+          <span>Время чтения: до 12 минут</span>
+          <span>Формат: воспроизводимый тест</span>
+        </div>
+      </header>
+<a href="https://max.ru/channel_AgentLab?utm_source=agentlabjournal&utm_medium=article&utm_campaign=max_channel&utm_content=article_footer" class="max-promo-block" target="_blank" rel="noopener noreferrer" aria-label="Самое важное из мира AI в канале MAX AgentLab">
+  <span class="max-promo-block__icon" aria-hidden="true"></span>
+  <span class="max-promo-block__content"><span class="max-promo-block__title">Самое важное из мира AI — в канале MAX AgentLab</span><span class="max-promo-block__desc">Отдельные разборы, инструменты и практические схемы</span></span>
+  <span class="max-promo-block__arrow" aria-hidden="true">→</span>
+</a>
+<a href="https://t.me/pelmenews?utm_source=agentlabjournal&utm_medium=article&utm_campaign=telegram_channel&utm_content=article_intro" class="telegram-promo-block" target="_blank" rel="noopener noreferrer" aria-label="Читайте Agent Lab в Telegram">
+  <span class="telegram-promo-block__icon" aria-hidden="true"></span>
+  <span class="telegram-promo-block__content">
+    <span class="telegram-promo-block__title">Читайте Agent Lab в Telegram</span>
+    <span class="telegram-promo-block__desc">Разборы, кейсы и новости о практических AI-агентах без лишней воды.</span>
+  </span>
+  <span class="telegram-promo-block__arrow" aria-hidden="true">→</span>
+</a>
+
+      <p class="lead"><a href="glossary.html#rag">RAG (Retrieval-Augmented Generation)</a> часто усложняют дополнительными проверками: один LLM-оценщик определяет релевантность документа, другой проверяет полноту или риск ответа. Но каждый такой шаг увеличивает задержку, стоимость и число мест, где система может ошибиться.</p>
+
+      <p>Главный вопрос эксперимента звучит просто: даёт ли дополнительная оценка заметный прирост качества на том же пуле найденных документов? Ответ нельзя получить, сравнив два промпта на разных запросах. Нужен контролируемый тест, в котором меняется только схема оценки.</p>
+
+      <h2>Что именно сравнивать</h2>
+
+      <p>Сравните три варианта одного RAG-контура:</p>
+
+      <ol>
+        <li><strong>Без оценки.</strong> Ретривер передаёт в генератор фиксированное число документов.</li>
+        <li><strong>С одним оценщиком.</strong> После поиска один LLM-классификатор отбрасывает нерелевантные документы или меняет их порядок.</li>
+        <li><strong>С текущим стеком.</strong> Используется существующая цепочка оценок, включая несколько оценщиков, если они уже есть.</li>
+      </ol>
+
+      <p>Во всех трёх вариантах должны совпадать модель генерации, модель эмбеддингов, индекс, размер контекста, шаблон ответа, лимиты токенов и исходный пул кандидатов. Иначе вы измерите совокупность изменений, а не пользу LLM-фильтра.</p>
+
+      <h2>Зафиксируйте гипотезу до запуска</h2>
+
+      <p>Запишите проверяемую гипотезу в одной фразе. Например: «Один оценщик повышает долю корректных ответов при приемлемом росте задержки, а дополнительные оценщики не дают статистически заметного прироста».</p>
+
+      <p>Заранее определите:</p>
+
+      <ul>
+        <li>основную метрику, по которой принимается решение;</li>
+        <li>допустимое ухудшение вторичных метрик;</li>
+        <li>бюджет дополнительных вызовов LLM;</li>
+        <li>минимальный практически значимый прирост;</li>
+        <li>правило остановки эксперимента.</li>
+      </ul>
+
+      <p>Практически значимый прирост — это не любое изменение в третьем знаке после запятой. Например, команда может заранее считать полезным только прирост доли корректных ответов не менее чем на 3 процентных пункта при росте медианной задержки не более чем на 20%. Числа в этом абзаце — пример формулировки, а не измеренный результат.</p>
+
+      <h2>Соберите единый набор запросов</h2>
+
+      <p>Подготовьте фиксированный набор пользовательских запросов, который не будет меняться между запусками. В него стоит включить простые вопросы, вопросы с несколькими условиями, запросы без ответа в базе и пограничные формулировки.</p>
+
+      <p>Для каждого запроса сохраните:</p>
+
+      <ul>
+        <li>идентификатор;</li>
+        <li>текст запроса;</li>
+        <li>ожидаемый ответ или набор допустимых фактов;</li>
+        <li>ссылки на документы, которые считаются достаточными для ответа;</li>
+        <li>признак того, что корректный результат — отказ от ответа.</li>
+      </ul>
+
+      <p>Если эталонных ответов ещё нет, не называйте итог «точностью». В таком случае можно измерять согласие с разметкой, полезность ответа или отдельные свойства, но нужно явно описать, кто и по каким правилам разметил данные.</p>
+
+      <h2>Сначала заморозьте пул документов</h2>
+
+      <p>Для каждого запроса один раз выполните поиск и сохраните исходный пул кандидатов вместе с оценками ретривера. Затем подайте этот же пул во все три варианта.</p>
+
+      <pre><code>mkdir -p experiment/{inputs,runs,results}
+
+python freeze_candidates.py \
+  --queries queries.jsonl \
+  --index ./index \
+  --top-k 20 \
+  --output experiment/inputs/candidates.jsonl</code></pre>
+
+      <p>Команда приведена как шаблон интерфейса. Запускайте её только после проверки аргументов вашего скрипта. Если такой программы нет, реализуйте эквивалент: входом должен быть файл запросов, выходом — детерминированная запись идентификаторов документов, их позиций и исходных retrieval-score.</p>
+
+      <p>Важно сохранять не только текст документов, но и их стабильные идентификаторы. Иначе невозможно проверить, что оценщики получили одинаковые данные.</p>
+
+      <h2>Запускайте варианты с одинаковыми условиями</h2>
+
+      <p>Удобно передавать схему оценки как параметр конфигурации:</p>
+
+      <pre><code>python run_rag.py \
+  --candidates experiment/inputs/candidates.jsonl \
+  --mode no_reranker \
+  --seed 42 \
+  --output experiment/runs/no-reranker.jsonl
+
+python run_rag.py \
+  --candidates experiment/inputs/candidates.jsonl \
+  --mode one_judge \
+  --seed 42 \
+  --output experiment/runs/one-judge.jsonl
+
+python run_rag.py \
+  --candidates experiment/inputs/candidates.jsonl \
+  --mode current_stack \
+  --seed 42 \
+  --output experiment/runs/current-stack.jsonl</code></pre>
+
+      <p>Если модель недетерминирована, одного seed недостаточно: сервер может использовать собственную случайность, а параллельные запросы могут завершаться в разном порядке. Сохраните параметры генерации, версии моделей и время запуска. Для строгого сравнения повторите каждый вариант несколько раз либо используйте кэширование ответов там, где это допустимо.</p>
+
+      <h2>Что записывать для каждого ответа</h2>
+
+      <p>Минимальная строка результата должна позволять восстановить путь от запроса до ответа:</p>
+
+      <pre><code>{
+  "query_id": "q-001",
+  "mode": "one_judge",
+  "answer": "...",
+  "source_ids": ["doc-17", "doc-04"],
+  "retrieved_count": 20,
+  "kept_count": 6,
+  "judge_calls": 1,
+  "generation_calls": 1,
+  "latency_ms": 842,
+  "input_tokens": 3120,
+  "output_tokens": 246
+}</code></pre>
+
+      <p>Не сохраняйте в логи секреты, токены доступа и персональные данные. Для отладки используйте идентификаторы документов и обезличенные поля. Если в запросах есть чувствительная информация, организуйте отдельное хранилище с ограниченным доступом и заранее определённым сроком удаления.</p>
+
+      <h2>Метрики: качество, стоимость и задержка</h2>
+
+      <p>Оценку качества разделите на несколько независимых показателей:</p>
+
+      <ul>
+        <li><strong>Корректность.</strong> Ответ содержит нужные факты и не противоречит эталону.</li>
+        <li><strong>Поддержанность источниками.</strong> Существенные утверждения подтверждаются переданными документами.</li>
+        <li><strong>Полнота.</strong> Ответ покрывает обязательные части запроса.</li>
+        <li><strong>Корректный отказ.</strong> Система не делает вид, что знает ответ, когда данных недостаточно.</li>
+      </ul>
+
+      <p>Отдельно измеряйте медианную и высокую задержку, число вызовов оценщиков, входные и выходные токены, долю пустых результатов после фильтра и долю ошибок вызова модели. Среднее значение задержки может скрыть редкие, но болезненные зависания.</p>
+
+      <p>Для бизнес-решения полезно считать не только «качество на ответ», но и качество на единицу бюджета: например, прирост корректных ответов на тысячу дополнительных вызовов оценщика. Это не универсальная метрика, а способ сделать компромисс явным.</p>
+
+      <h2>Как посчитать доверительные интервалы</h2>
+
+      <p>Если каждый запрос размечен как успех или неуспех, для доли корректных ответов используйте доверительный интервал для биномиальной пропорции. Интервал Уилсона обычно практичнее простой нормальной аппроксимации, особенно на небольших выборках.</p>
+
+      <p>Для сравнения вариантов лучше анализировать парные разности: один и тот же запрос либо улучшился, либо ухудшился после добавления оценщика. Для бинарного результата подходит тест Мак-Немара; для оценки разности долей можно построить bootstrap-интервал по запросам, сохраняя пары вариантов внутри каждой bootstrap-выборки.</p>
+
+      <pre><code>python analyze.py \
+  --runs experiment/runs/no-reranker.jsonl \
+          experiment/runs/one-judge.jsonl \
+          experiment/runs/current-stack.jsonl \
+  --unit query_id \
+  --bootstrap 10000 \
+  --confidence 0.95 \
+  --output experiment/results/summary.json</code></pre>
+
+      <p>Число bootstrap-итераций здесь является параметром примера. В отчёте укажите метод, уровень доверия, единицу ресэмплинга и правила обработки пропущенных ответов. Не смешивайте повторы одного запроса с независимыми запросами: это искусственно сузит интервал.</p>
+
+      <h2>Как читать результат</h2>
+
+      <p>Считайте вариант предпочтительным, если он одновременно:</p>
+
+      <ul>
+        <li>даёт прирост основной метрики, который имеет практический смысл;</li>
+        <li>имеет интервал разности, согласующийся с улучшением, а не только с шумом;</li>
+        <li>не нарушает ограничения по задержке, токенам и частоте ошибок;</li>
+        <li>не ухудшает критичные случаи: отказы без источников и вопросы с несколькими условиями.</li>
+      </ul>
+
+      <p>Если интервал включает ноль, корректный вывод — «данных недостаточно, чтобы подтвердить прирост», а не «варианты одинаковы». Если качество растёт, но одновременно резко увеличиваются задержка и число вызовов, это компромисс, который нужно оценивать относительно бюджета продукта.</p>
+
+      <h2>Типовые ошибки</h2>
+
+      <ul>
+        <li><strong>Разные пулы кандидатов.</strong> Фильтр сравнивают с новым поиском и приписывают ему весь эффект.</li>
+        <li><strong>Утечка эталона.</strong> Оценщику или генератору случайно передают правильный ответ.</li>
+        <li><strong>Оценка только по одной метрике.</strong> Более короткий ответ может выглядеть лучше, хотя он неполный.</li>
+        <li><strong>Ручная подстройка после просмотра результатов.</strong> Это превращает тест в поиск удобного вывода.</li>
+        <li><strong>Слишком маленькая выборка.</strong> Несколько удачных или неудачных запросов могут полностью изменить процент.</li>
+        <li><strong>Нечёткая разметка.</strong> Разные проверяющие по-разному трактуют «достаточно корректный» ответ.</li>
+        <li><strong>Отсутствие отрицательных примеров.</strong> Без вопросов, на которые нужно отказать, нельзя проверить опасные галлюцинации.</li>
+      </ul>
+
+      <h2>Ограничения метода</h2>
+
+      <p>Такой тест показывает пользу конкретного оценщика на конкретном наборе запросов и документов. Он не доказывает, что та же схема будет лучше на другом домене, при другой длине контекста или после обновления модели.</p>
+
+      <p>LLM-оценщик сам может ошибаться, предпочитать определённый стиль ответа и быть чувствительным к порядку документов. Поэтому его вердикт стоит дополнять человеческой проверкой подмножества результатов и отдельными автоматическими проверками: наличие ссылок, цитируемость утверждений, соблюдение формата и корректность отказа.</p>
+
+      <h2>Итоговый шаблон отчёта</h2>
+
+      <p>В финальном отчёте зафиксируйте:</p>
+
+      <ol>
+        <li>версии моделей, индекса и промптов;</li>
+        <li>состав и правила разметки набора запросов;</li>
+        <li>доказательство, что все варианты получили одинаковые пулы;</li>
+        <li>метрики качества с доверительными интервалами;</li>
+        <li>медианную и высокую задержку;</li>
+        <li>число вызовов и токенов на запрос;</li>
+        <li>ошибки и исключённые наблюдения;</li>
+        <li>правило, по которому выбран или отклонён каждый вариант.</li>
+      </ol>
+
+      <p>Если один оценщик даёт устойчивый прирост, а остальные добавляют только расход и задержку, оставьте один оценочный шаг и проверьте его на новых данных. Если различий нет, не усложняйте контур ради самого факта наличия нескольких оценщиков: полезность должна быть измеримой.</p>
+
+      <aside class="reading-note">
+        <strong>Дальше:</strong> общие практические рекомендации собраны в <a href="guides.html">разделе guides</a>, а термины RAG, reranking и LLM-as-a-judge — в <a href="glossary.html">глоссарии</a>.
+      </aside>
+<aside class="service-note" aria-label="Связаться по проекту">
+  <div class="service-note__copy">
+    <p class="service-note__label">Связь с Agent Lab</p>
+    <p class="service-note__title">Внедрим такой контур в ваш процесс</p>
+    <p class="service-note__text">Напишите инженеру Agent Lab в Telegram: опишите задачу, бота или интеграцию — предложим пилот с проверками и понятными границами.</p>
+  </div>
+  <a class="service-note__link" href="https://t.me/msrzn007?utm_source=journal&amp;utm_medium=article&amp;utm_campaign=service_note" target="_blank" rel="noopener">Написать в Telegram
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 13 3M6 3h7v7"/></svg>
+  </a>
+</aside>
+<aside class="service-note service-note--sitevisor" aria-label="Экспресс-аудит сайта">
+  <div class="service-note__copy">
+    <p class="service-note__label">SiteVisor</p>
+    <p class="service-note__title">Проверьте техническое состояние и готовность вашего сайта к рекламе</p>
+    <p class="service-note__text">Экспресс-аудит на SiteVisor.pro: индексация, скорость, разметка, аналитика и точки конверсии.</p>
+  </div>
+  <a class="service-note__link" href="https://sitevisor.pro/?utm_source=journal&amp;utm_medium=article&amp;utm_campaign=leadmagnet" target="_blank" rel="noopener">Экспресс-аудит на SiteVisor.pro
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 13 3M6 3h7v7"/></svg>
+  </a>
+</aside>
+</article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>© Agent Lab Journal</p>
+      <nav aria-label="Дополнительная навигация">
+        <a href="guides.html">Гайды</a>
+        <a href="glossary.html">Глоссарий</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
