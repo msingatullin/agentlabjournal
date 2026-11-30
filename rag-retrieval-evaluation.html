@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Как измерить качество RAG: от chunking до reranking</title>
+  <meta name="description" content="Как измерить качество RAG: от chunking до reranking — практический стенд для сравнения chunking, dense и hybrid-поиска, reranking и отказа от ответа.">
+  <link rel="canonical" href="https://agentlabjournal.online/rag-retrieval-evaluation.html">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="reading.css">
+
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Как измерить качество RAG: от chunking до reranking">
+  <meta property="og:description" content="Практический подход к измерению качества RAG-пайплайна: от разбиения документов до reranking и отказа от ответа.">
+  <meta property="og:url" content="https://agentlabjournal.online/rag-retrieval-evaluation.html">
+  <meta property="og:site_name" content="Agent Lab Journal">
+  <meta property="og:locale" content="ru_RU">
+
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Как измерить качество RAG: от chunking до reranking">
+  <meta name="twitter:description" content="Минимальный воспроизводимый стенд для сравнения стратегий поиска и качества ответов.">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "headline": "Как измерить качество RAG: от chunking до reranking",
+    "description": "Практический подход к измерению качества RAG-пайплайна: от разбиения документов до reranking и отказа от ответа.",
+    "url": "https://agentlabjournal.online/rag-retrieval-evaluation.html",
+    "inLanguage": "ru-RU",
+    "isPartOf": {
+      "@type": "Blog",
+      "name": "Agent Lab Journal",
+      "url": "https://agentlabjournal.online/"
+    },
+    "author": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal"
+    }
+  }
+  </script>
+<link rel="stylesheet" href="homepage.css"><link rel="stylesheet" href="max-promo.css">  <meta property="og:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+  <meta property="og:image:alt" content="Как измерить качество RAG: от chunking до reranking">
+  <meta name="twitter:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container">
+      <a class="site-brand" href="index.html">Agent Lab Journal</a>
+      <nav aria-label="Основная навигация">
+        <a href="guides.html">Гайды</a>
+        <a href="glossary.html">Глоссарий</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="reading">
+      <div class="reading-meta">
+        <span>Практика</span>
+        <span>Продвинутый уровень</span>
+        <span>До 12 минут</span>
+      </div>
+
+      <header>
+        <h1>Как измерить качество RAG: от chunking до reranking</h1>
+        <figure class="article-cover" data-editorial-cover="rag-retrieval-evaluation"><img src="assets/covers/llm-context-window-budget.png" alt="Как измерить качество RAG: от chunking до reranking" width="1280" height="720" fetchpriority="high"><figcaption>Temporary fallback cover; replace in editorial pass.</figcaption></figure>
+        <p class="lede">
+          Изменение RAG-пайплайна легко принять за улучшение, если смотреть только на несколько удачных ответов. Надёжнее разделить задачу на измеряемые этапы: найден ли нужный фрагмент, попал ли он в контекст, ответил ли генератор по источникам и умеет ли система отказаться от ответа при недостатке данных.
+        </p>
+      </header>
+<a href="https://max.ru/channel_AgentLab?utm_source=agentlabjournal&utm_medium=article&utm_campaign=max_channel&utm_content=article_footer" class="max-promo-block" target="_blank" rel="noopener noreferrer" aria-label="Самое важное из мира AI в канале MAX AgentLab">
+  <span class="max-promo-block__icon" aria-hidden="true"></span>
+  <span class="max-promo-block__content"><span class="max-promo-block__title">Самое важное из мира AI — в канале MAX AgentLab</span><span class="max-promo-block__desc">Отдельные разборы, инструменты и практические схемы</span></span>
+  <span class="max-promo-block__arrow" aria-hidden="true">→</span>
+</a>
+<a href="https://t.me/pelmenews?utm_source=agentlabjournal&utm_medium=article&utm_campaign=telegram_channel&utm_content=article_intro" class="telegram-promo-block" target="_blank" rel="noopener noreferrer" aria-label="Читайте Agent Lab в Telegram">
+  <span class="telegram-promo-block__icon" aria-hidden="true"></span>
+  <span class="telegram-promo-block__content">
+    <span class="telegram-promo-block__title">Читайте Agent Lab в Telegram</span>
+    <span class="telegram-promo-block__desc">Разборы, кейсы и новости о практических AI-агентах без лишней воды.</span>
+  </span>
+  <span class="telegram-promo-block__arrow" aria-hidden="true">→</span>
+</a>
+
+      <p>
+        <a href="glossary.html#rag">RAG (Retrieval-Augmented Generation)</a> — это связка поиска по корпусу документов и генерации ответа на основе найденного контекста. В этой статье под «качеством RAG» понимается не одна оценка, а набор метрик, которые помогают локализовать проблему.
+      </p>
+
+      <h2>Что именно нужно измерять</h2>
+
+      <p>
+        У RAG есть как минимум четыре независимых свойства:
+      </p>
+
+      <ul>
+        <li><strong>Retrieval quality</strong> — нашёл ли поиск фрагменты, содержащие ответ.</li>
+        <li><strong>Context quality</strong> — достаточно ли найденного контекста и нет ли в нём лишнего шума.</li>
+        <li><strong>Answer quality</strong> — соответствует ли ответ контексту и вопросу.</li>
+        <li><strong>Abstention quality</strong> — отказалась ли система отвечать, когда в корпусе нет достаточных оснований.</li>
+      </ul>
+
+      <p>
+        Поэтому изменение chunking может улучшить Recall@k, но ухудшить точность ответа из-за слишком большого контекста. Reranking может поднять MRR, но увеличить задержку. Такие компромиссы видны только при раздельном измерении.
+      </p>
+
+      <h2>Минимальный evaluation-набор</h2>
+
+      <p>
+        Начните с небольшого фиксированного набора вопросов. Для каждого вопроса сохраните ожидаемый ответ, ссылки на релевантные документы и признак «ответ возможен». Не меняйте этот набор между экспериментами: иначе сравниваться будут не пайплайны, а разные выборки.
+      </p>
+
+      <p>Минимальная запись может выглядеть так:</p>
+
+      <pre><code>{
+  "id": "q-001",
+  "question": "Какие условия нужны для возврата?",
+  "answerable": true,
+  "relevant_documents": ["policy-returns"],
+  "gold_spans": ["policy-returns#section-3"],
+  "reference_answer": "Возврат возможен при соблюдении условий из раздела 3."
+}</code></pre>
+
+      <p>
+        Поле <code>gold_spans</code> полезнее одного идентификатора документа: оно показывает, найден ли конкретный фрагмент, а не просто правильный файл. Для неотвечаемых вопросов укажите <code>answerable: false</code> и объяснение, почему ответа в корпусе нет.
+      </p>
+
+      <h2>Шаг 1. Зафиксируйте базовую конфигурацию</h2>
+
+      <p>
+        Перед экспериментом сохраните параметры, которые могут повлиять на результат:
+      </p>
+
+      <ul>
+        <li>версию корпуса и способ очистки документов;</li>
+        <li>размер chunk и overlap;</li>
+        <li>модель эмбеддингов и нормализацию векторов;</li>
+        <li>токенизатор и лимит длины контекста;</li>
+        <li>тип поиска и значение <code>k</code>;</li>
+        <li>модель reranker и число кандидатов до reranking;</li>
+        <li>температуру и шаблон промпта генератора;</li>
+        <li>таймауты, fallback и правила отказа.</li>
+      </ul>
+
+      <p>
+        Конфигурацию удобно хранить рядом с результатами запуска. Например:
+      </p>
+
+      <pre><code>{
+  "corpus_version": "2026-01-15",
+  "chunking": {"strategy": "paragraph", "size": 500, "overlap": 80},
+  "retrieval": {"type": "hybrid", "dense_k": 40, "sparse_k": 40, "final_k": 8},
+  "reranking": {"enabled": true, "candidates": 40},
+  "generation": {"temperature": 0}
+}</code></pre>
+
+      <h2>Шаг 2. Сравните стратегии chunking</h2>
+
+      <p>
+        Сравнивайте не только фиксированный размер. В минимальный стенд включите хотя бы три варианта:
+      </p>
+
+      <ol>
+        <li>фиксированное число токенов с overlap;</li>
+        <li>разбиение по абзацам или секциям;</li>
+        <li>структурное разбиение с сохранением заголовков и метаданных.</li>
+      </ol>
+
+      <p>
+        Для каждого варианта измерьте долю gold-фрагментов, найденных среди первых <code>k</code> результатов. Если релевантный фрагмент начинается в одном chunk, а заканчивается в другом, заранее определите правило разметки: считать достаточным один chunk или требовать оба.
+      </p>
+
+      <p>
+        Практическая ловушка — сравнивать конфигурации с разным числом индексированных единиц, не фиксируя бюджет retrieval. Сопоставляйте одинаковые значения <code>k</code> и одинаковый лимит токенов, передаваемых генератору.
+      </p>
+
+      <h2>Шаг 3. Измерьте dense и hybrid-поиск</h2>
+
+      <p>
+        Dense-поиск хорошо работает с перефразированными вопросами, а sparse-поиск сохраняет преимущества точного совпадения терминов, идентификаторов и чисел. Hybrid-поиск объединяет оба сигнала, но его нельзя считать лучшим автоматически.
+      </p>
+
+      <p>
+        Для каждого вопроса сохраните полный ranking с полями:
+      </p>
+
+      <pre><code>{
+  "question_id": "q-001",
+  "retriever": "hybrid",
+  "results": [
+    {"rank": 1, "chunk_id": "policy-returns#section-3", "score": 0.91},
+    {"rank": 2, "chunk_id": "policy-returns#section-2", "score": 0.84}
+  ],
+  "latency_ms": 47
+}</code></pre>
+
+      <p>
+        Не сравнивайте сырые score разных поисковых систем напрямую. Для отчёта используйте порядок результатов, попадание в top-k и задержку. Если hybrid требует объединения списков, зафиксируйте формулу fusion и её параметры.
+      </p>
+
+      <h2>Основные retrieval-метрики</h2>
+
+      <h3>Recall@k</h3>
+
+      <p>
+        Recall@k отвечает на вопрос: попал ли хотя бы один релевантный фрагмент в первые <code>k</code> результатов?
+      </p>
+
+      <pre><code>Recall@k = число вопросов с релевантным chunk в top-k
+            / число отвечаемых вопросов</code></pre>
+
+      <p>
+        Для RAG это базовая метрика верхней границы: если нужный фрагмент не найден, генератор не сможет надёжно сослаться на него. Но высокий Recall@k не гарантирует, что релевантный chunk окажется первым или попадёт в итоговый контекст.
+      </p>
+
+      <h3>Precision@k</h3>
+
+      <p>
+        Precision@k показывает, какая доля первых результатов релевантна. Метрика особенно полезна при фиксированном бюджете контекста: лишние chunks занимают токены и могут запутать генератор.
+      </p>
+
+      <h3>MRR</h3>
+
+      <p>
+        Mean Reciprocal Rank учитывает позицию первого релевантного результата:
+      </p>
+
+      <pre><code>RR = 1 / позиция первого релевантного chunk
+MRR = среднее RR по вопросам</code></pre>
+
+      <p>
+        MRR удобна для оценки reranking: если нужный фрагмент перемещается с позиции 12 на позицию 2, Recall@k может не измениться, а MRR заметно вырастет.
+      </p>
+
+      <h3>nDCG@k</h3>
+
+      <p>
+        Если у вопроса есть несколько релевантных фрагментов с разной полезностью, разметьте их градациями и используйте nDCG@k. Это лучше бинарного «релевантен / нерелевантен», когда один chunk содержит прямой ответ, а другой — только вспомогательное определение.
+      </p>
+
+      <h2>Шаг 4. Добавьте reranking как отдельный эксперимент</h2>
+
+      <p>
+        Reranking должен оцениваться поверх одного и того же списка кандидатов. Сначала получите, например, top-40 от dense или hybrid-поиска, затем переставьте эти 40 chunks и возьмите первые 5–8 для генерации.
+      </p>
+
+      <p>
+        Сравните минимум три режима:
+      </p>
+
+      <ul>
+        <li>retrieval без reranker;</li>
+        <li>retrieval с reranker при том же числе кандидатов;</li>
+        <li>retrieval с reranker и разным размером финального контекста.</li>
+      </ul>
+
+      <p>
+        Записывайте не только MRR и nDCG, но и p50/p95 latency. Reranker может улучшать порядок результатов, однако не окупаться по времени на коротких запросах или при слишком большом пуле кандидатов.
+      </p>
+
+      <h2>Шаг 5. Проверьте ответы и цитирование</h2>
+
+      <p>
+        Retrieval-метрики не заменяют оценку генерации. Для каждого ответа используйте отдельные бинарные или шкальные признаки:
+      </p>
+
+      <ul>
+        <li><strong>Faithfulness</strong> — каждое существенное утверждение подтверждается контекстом.</li>
+        <li><strong>Answer correctness</strong> — ответ соответствует эталонному содержанию.</li>
+        <li><strong>Completeness</strong> — не пропущены важные части ответа.</li>
+        <li><strong>Citation accuracy</strong> — ссылка действительно подтверждает утверждение.</li>
+        <li><strong>Unsupported claim rate</strong> — доля ответов с неподтверждёнными утверждениями.</li>
+      </ul>
+
+      <p>
+        Автоматическая оценка полезна для массового сравнения, но пограничные случаи проверяйте вручную. Если используется модель-судья, сохраните её версию, промпт, шкалу и исходный ответ. Саму оценку не следует считать фактом без проверки на небольшой размеченной выборке.
+      </p>
+
+      <h2>Шаг 6. Измерьте отказ от ответа</h2>
+
+      <p>
+        Система должна различать «в корпусе есть ответ» и «в корпусе нет достаточных данных». Добавьте в evaluation-набор неотвечаемые вопросы и измерьте:
+      </p>
+
+      <ul>
+        <li><strong>Answerable recall</strong> — отвечает ли система там, где ответ есть;</li>
+        <li><strong>Abstention precision</strong> — действительно ли отказ оправдан;</li>
+        <li><strong>False answer rate</strong> — как часто система уверенно отвечает без опоры;</li>
+        <li><strong>False abstention rate</strong> — как часто система отказывается при наличии ответа.</li>
+      </ul>
+
+      <p>
+        Порог отказа нельзя выбирать по одному score. Проверьте его на разных типах вопросов: точных, перефразированных, многосоставных и заведомо не покрытых корпусом. Хороший порог уменьшает риск уверенной выдумки, не превращая систему в «бота, который всегда говорит, что не знает».
+      </p>
+
+      <h2>Воспроизводимый запуск</h2>
+
+      <p>
+        Ниже — безопасная схема команд. Имена файлов примерные: замените их на команды своего проекта, не подставляя секреты в shell history.
+      </p>
+
+      <pre><code># Создать изолированное окружение
+python -m venv .venv
+. .venv/bin/activate
+
+# Установить зависимости из зафиксированного файла
+python -m pip install -r requirements.txt
+
+# Запустить индексацию конкретной версии корпуса
+python -m app.index \
+  --input data/eval-corpus \
+  --config configs/chunking-paragraph.json
+
+# Выполнить retrieval без генерации
+python -m app.evaluate_retrieval \
+  --dataset data/eval-questions.jsonl \
+  --config configs/experiment-hybrid-rerank.json \
+  --output results/hybrid-rerank.jsonl
+
+# Посчитать агрегированные метрики
+python -m app.report \
+  --input results/hybrid-rerank.jsonl \
+  --output results/hybrid-rerank-summary.json</code></pre>
+
+      <p>
+        Не помещайте API-ключи в команды, JSON-логи и результаты экспериментов. Перед запуском проверьте, что входной каталог ограничен тестовым корпусом, а команда не содержит операций удаления или перезаписи исходных данных.
+      </p>
+
+      <h2>Как проверять результат</h2>
+
+      <p>
+        Минимальный отчёт должен содержать одну строку на конфигурацию и отдельные срезы по типам вопросов:
+      </p>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Конфигурация</th>
+            <th>Recall@5</th>
+            <th>MRR</th>
+            <th>Faithfulness</th>
+            <th>False answer rate</th>
+            <th>p95, мс</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>paragraph + dense</td>
+            <td>пример</td>
+            <td>пример</td>
+            <td>пример</td>
+            <td>пример</td>
+            <td>пример</td>
+          </tr>
+          <tr>
+            <td>paragraph + hybrid + reranker</td>
+            <td>пример</td>
+            <td>пример</td>
+            <td>пример</td>
+            <td>пример</td>
+            <td>пример</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <p>
+        Значения в таблице выше — шаблон отчёта, а не измеренные результаты. В рабочем отчёте замените их фактическими значениями и укажите размер evaluation-набора.
+      </p>
+
+      <p>
+        Считайте изменение существенным только после проверки доверительного интервала или хотя бы разбивки по вопросам. Разница в одной-двух удачных выборках может исчезнуть на другом срезе. Полезно хранить идентификаторы вопросов, где новая конфигурация улучшила или ухудшила результат.
+      </p>
+
+      <h2>Типовые ошибки</h2>
+
+      <ul>
+        <li><strong>Оценивать только финальный ответ.</strong> Непонятно, виноват поиск или генератор.</li>
+        <li><strong>Использовать один и тот же вопрос для настройки и проверки.</strong> Метрики становятся оптимистичными.</li>
+        <li><strong>Менять сразу chunking, embeddings и prompt.</strong> Нельзя установить причину изменения.</li>
+        <li><strong>Сравнивать разные бюджеты контекста.</strong> Более длинный контекст получает скрытое преимущество.</li>
+        <li><strong>Считать любой chunk из правильного документа релевантным.</strong> В документе может быть несколько похожих разделов.</li>
+        <li><strong>Игнорировать неотвечаемые вопросы.</strong> Система может выглядеть точной, потому что её никогда не проверяли на отказ.</li>
+        <li><strong>Смотреть только на среднее.</strong> Среднее скрывает провалы на длинных, редких или многосоставных запросах.</li>
+      </ul>
+
+      <h2>Ограничения подхода</h2>
+
+      <p>
+        Небольшой evaluation-набор не описывает весь пользовательский трафик. Разметка релевантности может быть неполной, а автоматический судья — непоследовательным. Кроме того, retrieval-метрики зависят от того, что именно объявлено «золотым» фрагментом: иногда корректный ответ можно получить из нескольких разных мест корпуса.
+      </p>
+
+      <p>
+        Поэтому результаты стенда следует использовать для направленного сравнения конфигураций, а не как универсальную гарантию качества. После выбора кандидата добавьте реальные обезличенные запросы, ручной аудит ошибок и мониторинг в рабочей среде.
+      </p>
+
+      <h2>Итог</h2>
+
+      <p>
+        Надёжный ответ на вопрос «улучшило ли изменение RAG-пайплайн?» начинается с декомпозиции. Сначала измерьте Recall@k и порядок релевантных chunks, затем качество итогового контекста, ответы и цитирование, а отдельно — корректность отказа. Зафиксируйте корпус, конфигурацию, бюджет и задержку. Тогда сравнение chunking, dense и hybrid-поиска и reranking станет воспроизводимым экспериментом, а не набором впечатлений от нескольких диалогов.
+      </p>
+
+      <p>
+        Дополнительные термины собраны в <a href="glossary.html">глоссарии</a>, а практические материалы — в разделе <a href="guides.html">guides</a>.
+      </p>
+<aside class="service-note" aria-label="Связаться по проекту">
+  <div class="service-note__copy">
+    <p class="service-note__label">Связь с Agent Lab</p>
+    <p class="service-note__title">Внедрим такой контур в ваш процесс</p>
+    <p class="service-note__text">Напишите инженеру Agent Lab в Telegram: опишите задачу, бота или интеграцию — предложим пилот с проверками и понятными границами.</p>
+  </div>
+  <a class="service-note__link" href="https://t.me/msrzn007?utm_source=journal&amp;utm_medium=article&amp;utm_campaign=service_note" target="_blank" rel="noopener">Написать в Telegram
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 13 3M6 3h7v7"/></svg>
+  </a>
+</aside>
+<aside class="service-note service-note--sitevisor" aria-label="Экспресс-аудит сайта">
+  <div class="service-note__copy">
+    <p class="service-note__label">SiteVisor</p>
+    <p class="service-note__title">Проверьте техническое состояние и готовность вашего сайта к рекламе</p>
+    <p class="service-note__text">Экспресс-аудит на SiteVisor.pro: индексация, скорость, разметка, аналитика и точки конверсии.</p>
+  </div>
+  <a class="service-note__link" href="https://sitevisor.pro/?utm_source=journal&amp;utm_medium=article&amp;utm_campaign=leadmagnet" target="_blank" rel="noopener">Экспресс-аудит на SiteVisor.pro
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13 13 3M6 3h7v7"/></svg>
+  </a>
+</aside>
+</article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <a href="index.html">Agent Lab Journal</a>
+      <span>Практика для инженерных команд</span>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,1019 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to Measure RAG Quality: From Chunking to Reranking</title>
+  <meta name="description" content="How to Measure RAG Quality: From Chunking to Reranking with a reproducible benchmark for chunking, dense and hybrid retrieval, reranking, answer accuracy, and abstention.">
+  <link rel="canonical" href="https://agentlabjournal.online/en/rag-retrieval-evaluation.html">
+  <link rel="stylesheet" href="../style.css">
+  <link rel="stylesheet" href="../reading.css">
+
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How to Measure RAG Quality: From Chunking to Reranking">
+  <meta property="og:description" content="A reproducible benchmark for comparing chunking, dense and hybrid retrieval, reranking, answer accuracy, and abstention.">
+  <meta property="og:url" content="https://agentlabjournal.online/en/rag-retrieval-evaluation.html">
+  <meta property="og:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+  <meta property="og:site_name" content="Agent Lab Journal">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="How to Measure RAG Quality: From Chunking to Reranking">
+  <meta name="twitter:description" content="A reproducible benchmark for comparing chunking, dense and hybrid retrieval, reranking, answer accuracy, and abstention.">
+  <meta name="twitter:image" content="https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png">
+
+  <meta name="reading-time" content="45 minutes">
+  <meta name="article:section" content="Retrieval-augmented generation">
+  <meta name="article:level" content="Advanced">
+  <meta name="article:dateModified" content="2026-11-30">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    "headline": "How to Measure RAG Quality: From Chunking to Reranking",
+    "description": "A reproducible benchmark for comparing chunking, dense and hybrid retrieval, reranking, answer accuracy, and abstention.",
+    "image": ["https://agentlabjournal.online/assets/covers/llm-context-window-budget-social.png"],
+    "dateModified": "2026-11-30",
+    "author": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal"
+    },
+    "publisher": {
+      "@type": "Organization",
+      "name": "Agent Lab Journal",
+      "logo": {
+        "@type": "ImageObject",
+        "url": "https://agentlabjournal.online/assets/images/logo.png"
+      }
+    },
+    "mainEntityOfPage": {
+      "@type": "WebPage",
+      "@id": "https://agentlabjournal.online/en/rag-retrieval-evaluation.html"
+    }
+  }
+  </script>
+<link rel="stylesheet" href="../homepage.css"><link rel="stylesheet" href="../max-promo.css">  <meta property="og:image:alt" content="Как измерить качество RAG: от chunking до reranking">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container">
+      <a class="site-brand" href="../index.html">Agent Lab Journal</a>
+      <nav aria-label="Primary navigation">
+        <a href="../guides.html">Guides</a>
+        <a href="../glossary.html">Glossary</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <article class="reading">
+      <header class="reading-header">
+        <p class="reading-kicker">Retrieval engineering · Advanced</p>
+        <h1>How to Measure RAG Quality: From Chunking to Reranking</h1>
+        <figure class="article-cover" data-editorial-cover="rag-retrieval-evaluation"><img src="../assets/covers/llm-context-window-budget.png" alt="Как измерить качество RAG: от chunking до reranking" width="1280" height="720" fetchpriority="high"><figcaption>Temporary fallback cover; replace in editorial pass.</figcaption></figure>
+        <p class="reading-dek">A practical, reproducible benchmark for finding out whether a pipeline change retrieves better evidence, produces more accurate answers, or merely changes the way errors look.</p>
+        <div class="reading-meta">
+          <span>45 min read</span>
+          <span>Updated 30 November 2026</span>
+          <span>Agent Lab Journal</span>
+        </div>
+      </header>
+
+      <p class="lead">A retrieval-augmented generation (<a href="../glossary.html#rag">RAG</a>) system can fail before the language model writes a single word. If the relevant passage is not retrieved, an otherwise capable model has little chance of answering correctly. If the passage is retrieved but ranked below distracting text, the model may ignore it. If the evidence is present and the answer is still wrong, retrieval may not be the limiting factor at all.</p>
+
+      <p>The practical question is therefore not “does the new RAG pipeline feel better?” It is: <strong>does this change improve the probability that the right evidence is retrieved and used, on a fixed set of questions, under a fixed evaluation protocol?</strong></p>
+
+      <p>This article describes a minimal benchmark for comparing:</p>
+
+      <ul>
+        <li>different <a href="../glossary.html#chunking">chunking</a> strategies;</li>
+        <li><a href="../glossary.html#dense-retrieval">dense retrieval</a> and lexical retrieval;</li>
+        <li><a href="../glossary.html#hybrid-search">hybrid search</a>;</li>
+        <li><a href="../glossary.html#reranking">reranking</a>;</li>
+        <li>answer accuracy and citation support;</li>
+        <li>confidence-based <a href="../glossary.html#abstention">abstention</a>.</li>
+      </ul>
+
+      <p>The examples use an imaginary internal documentation corpus. They are illustrative, not measured results. No performance claim in this article should be read as a result from a particular model, database, provider, or customer dataset.</p>
+
+      <nav class="article-toc" aria-label="Contents">
+        <p><strong>In this article</strong></p>
+        <ol>
+          <li><a href="#measurement-model">Define what “better” means</a></li>
+          <li><a href="#benchmark-design">Build a benchmark that can be repeated</a></li>
+          <li><a href="#dataset">Create questions and relevance labels</a></li>
+          <li><a href="#retrieval-metrics">Measure retrieval quality</a></li>
+          <li><a href="#answer-metrics">Measure answer quality</a></li>
+          <li><a href="#experiment">Compare chunking, search, and reranking</a></li>
+          <li><a href="#abstention">Evaluate abstention</a></li>
+          <li><a href="#failure-cases">Failure cases and interpretation</a></li>
+          <li><a href="#verification">Verification checklist</a></li>
+          <li><a href="#limitations">Limitations</a></li>
+        </ol>
+      </nav>
+
+      <section id="measurement-model">
+        <h2>1. Define what “better” means</h2>
+
+        <p>RAG quality is not one metric. It is a chain of dependent outcomes:</p>
+
+        <ol>
+          <li>The corpus contains the information needed to answer the question.</li>
+          <li>The index makes that information retrievable.</li>
+          <li>The retriever places relevant passages in the candidate set.</li>
+          <li>The ranker orders useful passages above distracting ones.</li>
+          <li>The generator answers from the evidence rather than from unsupported prior knowledge.</li>
+          <li>The system declines to answer when the evidence is insufficient.</li>
+        </ol>
+
+        <p>A useful evaluation separates these stages. For a question <code>q</code>, define:</p>
+
+        <pre><code>retrieval(q)  -&gt; ranked passages
+context(q)    -&gt; passages sent to the generator
+answer(q)     -&gt; generated response
+decision(q)   -&gt; answer or abstain</code></pre>
+
+        <p>Then ask distinct questions:</p>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Stage</th>
+              <th>Question</th>
+              <th>Primary evidence</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Coverage</td>
+              <td>Does the corpus contain a supporting passage?</td>
+              <td>Human-verified relevance labels</td>
+            </tr>
+            <tr>
+              <td>Retrieval</td>
+              <td>Is a supporting passage in the top <em>k</em>?</td>
+              <td>Recall@k, hit rate</td>
+            </tr>
+            <tr>
+              <td>Ranking</td>
+              <td>Are the most useful passages near the top?</td>
+              <td>MRR, nDCG@k</td>
+            </tr>
+            <tr>
+              <td>Generation</td>
+              <td>Does the answer satisfy the question?</td>
+              <td>Exact match, rubric score, human review</td>
+            </tr>
+            <tr>
+              <td>Grounding</td>
+              <td>Are answer claims supported by retrieved evidence?</td>
+              <td>Claim-level support review</td>
+            </tr>
+            <tr>
+              <td>Abstention</td>
+              <td>Does the system answer only when evidence is adequate?</td>
+              <td>Selective accuracy, coverage, abstention errors</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p>This separation prevents a common diagnostic mistake: treating answer accuracy as proof that retrieval improved. A model may compensate for missing evidence using memorized knowledge. Conversely, retrieval may improve while answer accuracy stays flat because the generator, prompt, or answer rubric is now the bottleneck.</p>
+
+        <h3>Use a decision rule before running the experiment</h3>
+
+        <p>Write down what would count as an improvement. For example:</p>
+
+        <blockquote>
+          <p>Candidate B is preferred if it improves Recall@5 on answerable questions, does not reduce unsupported-answer performance on unanswerable questions, and improves answer accuracy without exceeding the agreed latency and context limits.</p>
+        </blockquote>
+
+        <p>The exact thresholds are project decisions, not universal facts. State them before looking at results so that the benchmark does not become a search for a favorable metric.</p>
+      </section>
+
+      <section id="benchmark-design">
+        <h2>2. Build a benchmark that can be repeated</h2>
+
+        <p>The smallest useful benchmark has four fixed inputs:</p>
+
+        <ol>
+          <li>a versioned corpus;</li>
+          <li>a versioned question set;</li>
+          <li>relevance labels and answer references;</li>
+          <li>a configuration manifest.</li>
+        </ol>
+
+        <p>Every run should produce machine-readable output containing the configuration, retrieved identifiers, scores, latency, generated answer, and evaluation labels. A human should be able to inspect one question from the result and reconstruct what happened.</p>
+
+        <h3>Recommended directory layout</h3>
+
+        <pre><code>rag-eval/
+├── corpus/
+│   ├── documents.jsonl
+│   └── manifest.json
+├── questions/
+│   ├── questions.jsonl
+│   └── labels.jsonl
+├── configs/
+│   ├── baseline.json
+│   ├── hybrid.json
+│   └── reranked.json
+├── runs/
+│   └── 2026-11-30-baseline.jsonl
+└── scripts/
+    ├── build_index.py
+    ├── retrieve.py
+    └── score.py</code></pre>
+
+        <p>The names are illustrative. The important property is that corpus, questions, labels, and settings have explicit versions.</p>
+
+        <h3>Freeze the evaluation boundary</h3>
+
+        <p>Do not change these between candidates unless the change itself is the subject of the experiment:</p>
+
+        <ul>
+          <li>question wording;</li>
+          <li>document inclusion and exclusion rules;</li>
+          <li>embedding model;</li>
+          <li>generator model and temperature;</li>
+          <li>system prompt;</li>
+          <li>maximum retrieved passages;</li>
+          <li>answer rubric;</li>
+          <li>random seed, where the software supports one.</li>
+        </ul>
+
+        <p>If you compare chunking strategies, rebuild the index from the same document snapshot and keep the rest of the retrieval and generation stack constant. If you compare embedding models, treat chunking as a controlled variable. If you change several layers at once, label the result as a system-level comparison rather than attributing the change to one component.</p>
+      </section>
+
+      <section id="dataset">
+        <h2>3. Create questions and relevance labels</h2>
+
+        <p>A benchmark made only of easy, answerable questions often overestimates system quality. Include questions that exercise different retrieval behaviors:</p>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Question type</th>
+              <th>What it tests</th>
+              <th>Example shape</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Direct lookup</td>
+              <td>Exact entity and value retrieval</td>
+              <td>“What is the default session timeout?”</td>
+            </tr>
+            <tr>
+              <td>Paraphrase</td>
+              <td>Semantic matching</td>
+              <td>“How long can an inactive session remain open?”</td>
+            </tr>
+            <tr>
+              <td>Lexical lookup</td>
+              <td>Identifiers, error codes, product names</td>
+              <td>“What causes error <code>AUTH-204</code>?”</td>
+            </tr>
+            <tr>
+              <td>Multi-hop</td>
+              <td>Combining evidence from multiple passages</td>
+              <td>“Which role can perform the action and under what condition?”</td>
+            </tr>
+            <tr>
+              <td>Temporal</td>
+              <td>Version and date handling</td>
+              <td>“What changed in the 4.2 policy?”</td>
+            </tr>
+            <tr>
+              <td>Unanswerable</td>
+              <td>Evidence sufficiency and abstention</td>
+              <td>“Which regions are supported?” when the corpus does not say</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p>Do not generate all questions from the same document template. That can create artificial regularities that favor one retriever without representing real usage.</p>
+
+        <h3>Question record</h3>
+
+        <pre><code>{
+  "question_id": "q-017",
+  "text": "What is the default session timeout?",
+  "answerability": "answerable",
+  "reference_answer": "The default session timeout is 30 minutes.",
+  "required_facts": [
+    "default session timeout",
+    "30 minutes"
+  ],
+  "source_scope": ["docs/authentication/session-policy.md"],
+  "type": "direct_lookup"
+}</code></pre>
+
+        <p>For an unanswerable question, keep <code>reference_answer</code> empty or replace it with an explicit statement such as “The corpus does not establish this.” Do not silently label an unanswerable question as wrong merely because a model produced a plausible answer.</p>
+
+        <h3>Passage relevance labels</h3>
+
+        <p>At minimum, label each question–passage pair with three levels:</p>
+
+        <pre><code>0 = not relevant
+1 = related, but insufficient to answer
+2 = directly supports an answer
+3 = necessary or highly useful for a complete answer</code></pre>
+
+        <p>For a minimal benchmark, binary relevance is acceptable: <code>relevant: true|false</code>. Graded labels are more informative when the corpus contains background passages, partial evidence, and competing versions of a policy.</p>
+
+        <p>Keep the labels separate from the retrieved results. The evaluator should not be able to infer relevance from the candidate’s ranking or score.</p>
+
+        <h3>Labeling protocol</h3>
+
+        <ol>
+          <li>Give the labeler the question and the passage, but not the candidate system name.</li>
+          <li>Ask whether the passage supports the answer as written, not merely whether it mentions the same topic.</li>
+          <li>For versioned content, record whether the passage applies to the requested version or date.</li>
+          <li>Mark disagreements and adjudicate them before comparing systems.</li>
+          <li>Keep a small sample for a second review to detect inconsistent labeling.</li>
+        </ol>
+
+        <p>The benchmark does not need a large number of questions to expose a serious regression, but it does need questions that represent the failure modes you care about. A small, carefully reviewed set is more useful than a large set of unverified synthetic labels.</p>
+      </section>
+
+      <section id="retrieval-metrics">
+        <h2>4. Measure retrieval quality</h2>
+
+        <h3>Hit rate and Recall@k</h3>
+
+        <p>For a question with at least one relevant passage, a hit occurs when the retrieved top <em>k</em> contains a relevant passage:</p>
+
+        <pre><code>hit@k(q) = 1 if any relevant passage is in top k
+           = 0 otherwise
+
+Recall@k = sum(hit@k(q)) / number of answerable questions</code></pre>
+
+        <p>When each question has one known supporting passage, hit rate and Recall@k are equivalent. When multiple passages can support the answer, recall can be defined as the fraction of relevant passages retrieved:</p>
+
+        <pre><code>Recall@k(q) =
+  relevant passages retrieved in top k
+  ------------------------------------
+  relevant passages in the label set</code></pre>
+
+        <p>Report the definition you use. “Recall@5” is ambiguous if the relevance set is not documented.</p>
+
+        <h3>Mean Reciprocal Rank</h3>
+
+        <p><a href="../glossary.html#mrr">Mean reciprocal rank</a> rewards a relevant passage appearing near the top:</p>
+
+        <pre><code>RR(q) = 1 / rank of the first relevant passage
+MRR   = average RR(q) over questions</code></pre>
+
+        <p>MRR is useful when the generator sees only a small context window or when the first strong passage has disproportionate influence. It does not tell you whether all necessary passages were retrieved.</p>
+
+        <h3>nDCG for graded relevance</h3>
+
+        <p>When labels use grades such as 0–3, use <a href="../glossary.html#ndcg">normalized discounted cumulative gain</a> (nDCG). It rewards highly relevant passages near the top while still accounting for partially useful passages.</p>
+
+        <p>The exact implementation should be fixed in the evaluator. A common form is:</p>
+
+        <pre><code>DCG@k = sum((2^rel_i - 1) / log2(i + 1))
+nDCG@k = DCG@k / ideal_DCG@k</code></pre>
+
+        <p>Use a library implementation only after checking its indexing convention and behavior when the ideal score is zero. Record those choices in the benchmark README.</p>
+
+        <h3>Context precision and context recall</h3>
+
+        <p>Retrieval quality can also be described at the context level:</p>
+
+        <ul>
+          <li><strong>Context recall:</strong> how much of the required evidence was retrieved.</li>
+          <li><strong>Context precision:</strong> how much of the retrieved context is relevant.</li>
+        </ul>
+
+        <p>These metrics are especially useful when comparing a broad retriever with a reranker. A broad candidate set may raise recall while lowering precision. That is not automatically a regression if the reranker restores precision before generation.</p>
+
+        <h3>Measure more than the mean</h3>
+
+        <p>Always report distributional information:</p>
+
+        <ul>
+          <li>overall score;</li>
+          <li>score by question type;</li>
+          <li>score by corpus area or document family;</li>
+          <li>number of questions improved;</li>
+          <li>number of questions regressed;</li>
+          <li>latency percentiles, if latency matters.</li>
+        </ul>
+
+        <p>A small average improvement can hide a severe regression on error-code questions. Conversely, a small average decrease may be acceptable if the change fixes a high-risk class of queries. The benchmark should make those trade-offs visible.</p>
+      </section>
+
+      <section id="answer-metrics">
+        <h2>5. Measure answer quality</h2>
+
+        <p>Retrieval metrics answer “was the evidence available?” They do not answer “did the system use it correctly?” Evaluate answers separately.</p>
+
+        <h3>Exact match and structured answers</h3>
+
+        <p>Exact match is appropriate for constrained outputs such as:</p>
+
+        <ul>
+          <li>a version number;</li>
+          <li>a status value;</li>
+          <li>a list of permitted fields;</li>
+          <li>a JSON object with a fixed schema.</li>
+        </ul>
+
+        <p>Normalize only what is clearly irrelevant to correctness, such as case or surrounding whitespace. Do not normalize away distinctions such as units, dates, negation, or version numbers.</p>
+
+        <h3>Rubric-based scoring</h3>
+
+        <p>For explanatory answers, use a rubric with separate dimensions. One minimal rubric is:</p>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th>Score 0</th>
+              <th>Score 1</th>
+              <th>Score 2</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Correctness</td>
+              <td>Incorrect</td>
+              <td>Partly correct</td>
+              <td>Correct</td>
+            </tr>
+            <tr>
+              <td>Completeness</td>
+              <td>Misses required facts</td>
+              <td>Some required facts</td>
+              <td>All required facts</td>
+            </tr>
+            <tr>
+              <td>Grounding</td>
+              <td>Unsupported claims</td>
+              <td>Mixed support</td>
+              <td>Claims supported by retrieved evidence</td>
+            </tr>
+            <tr>
+              <td>Instruction following</td>
+              <td>Ignores format or scope</td>
+              <td>Minor deviation</td>
+              <td>Follows requested format and scope</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p>Define in advance whether the dimensions are averaged, summed, or treated as gates. For a support-oriented assistant, it may be safer to require both correctness and grounding rather than allowing a fluent but unsupported answer to pass because it is complete.</p>
+
+        <h3>Claim-level support</h3>
+
+        <p>Whole-answer labels can hide one unsupported sentence inside an otherwise correct response. A stronger review decomposes the answer into atomic claims:</p>
+
+        <pre><code>{
+  "claim": "The default session timeout is 30 minutes.",
+  "supported_by": ["chunk-042"],
+  "support": "supported"
+}</code></pre>
+
+        <p>For each claim, mark:</p>
+
+        <ul>
+          <li><code>supported</code> — the retrieved evidence entails the claim;</li>
+          <li><code>partially_supported</code> — the evidence supports only part of it;</li>
+          <li><code>unsupported</code> — the evidence does not establish it;</li>
+          <li><code>contradicted</code> — the evidence points to a different claim.</li>
+        </ul>
+
+        <p>This is slower than a single pass/fail score, so use it for a representative sample or for questions where grounding is safety-critical.</p>
+
+        <h3>Use model-based grading carefully</h3>
+
+        <p>An evaluator model can help triage or scale a rubric, but it is not an independent fact source. Keep a human-reviewed sample, use a fixed grading prompt, save evaluator outputs, and inspect disagreements. Do not report a model-graded result as an objective measurement without describing the grader and its failure modes.</p>
+      </section>
+
+      <section id="experiment">
+        <h2>6. Compare chunking, search, and reranking</h2>
+
+        <p>The experiment should change one meaningful factor at a time. A minimal sequence is:</p>
+
+        <ol>
+          <li>baseline chunking + dense retrieval;</li>
+          <li>alternative chunking + dense retrieval;</li>
+          <li>baseline chunking + hybrid search;</li>
+          <li>hybrid search + reranking;</li>
+          <li>the selected retrieval stack + abstention policy.</li>
+        </ol>
+
+        <p>This sequence is not a universal order. It is a simple way to isolate common pipeline decisions.</p>
+
+        <h3>Chunking variables</h3>
+
+        <p>Record at least:</p>
+
+        <ul>
+          <li>chunk unit: characters, tokens, sentences, paragraphs, sections, or semantic boundaries;</li>
+          <li>target chunk size;</li>
+          <li>overlap size;</li>
+          <li>minimum and maximum chunk size;</li>
+          <li>whether titles and breadcrumb paths are prepended;</li>
+          <li>whether tables, code blocks, and lists are kept intact;</li>
+          <li>document version metadata.</li>
+        </ul>
+
+        <p>Chunking is not just a size parameter. A 500-token chunk can be useful if it preserves a complete policy rule and harmful if it splits a table row from its heading. Store the original document identifier and character or token offsets so that every retrieved chunk can be traced back to its source.</p>
+
+        <h3>Dense retrieval</h3>
+
+        <p><a href="../glossary.html#embedding">Embeddings</a> represent questions and passages as vectors. Dense retrieval is often useful for paraphrases and conceptually similar wording, but its behavior depends on the embedding model, corpus language, chunk construction, and distance function.</p>
+
+        <p>Record:</p>
+
+        <pre><code>{
+  "retriever": "dense",
+  "embedding_model": "record-the-model-used",
+  "distance": "cosine",
+  "top_k": 20,
+  "query_normalization": "record-normalization-policy"
+}</code></pre>
+
+        <p>The value above is a configuration example, not a recommendation for a specific model.</p>
+
+        <h3>Lexical retrieval and hybrid search</h3>
+
+        <p>Lexical retrieval, commonly based on <a href="../glossary.html#bm25">BM25</a> or a related term-matching method, can be strong for exact names, identifiers, error codes, and rare words. Hybrid search combines lexical and dense candidate generation or scores.</p>
+
+        <p>Do not compare hybrid search using an undocumented score blend. Save the component scores and the combination rule:</p>
+
+        <pre><code>{
+  "retriever": "hybrid",
+  "lexical": {
+    "method": "BM25",
+    "top_k": 50
+  },
+  "dense": {
+    "top_k": 50
+  },
+  "fusion": {
+    "method": "reciprocal_rank_fusion",
+    "parameter": 60
+  },
+  "final_top_k": 20
+}</code></pre>
+
+        <p>Score scales from lexical and vector systems are usually not directly comparable. Rank-based fusion avoids assuming that their raw scores have the same meaning. If you use score interpolation instead, document normalization and weights.</p>
+
+        <h3>Reranking</h3>
+
+        <p>A reranker receives the question and a candidate passage list, then produces a new ordering. Evaluate it as a ranking layer, not as a replacement for candidate generation. If the relevant passage never enters the candidate set, no reranker can recover it.</p>
+
+        <pre><code>candidates = retrieve(query, top_k=50)
+ranked     = rerank(query, candidates)
+context    = ranked[:8]</code></pre>
+
+        <p>Compare at least:</p>
+
+        <ul>
+          <li>candidate recall before reranking;</li>
+          <li>Recall@k after reranking;</li>
+          <li>nDCG@k or MRR after reranking;</li>
+          <li>answer accuracy with the same final context size;</li>
+          <li>reranking latency and failure rate.</li>
+        </ul>
+
+        <p>A reranker can improve top-rank precision while reducing recall at a larger cutoff if it compresses or filters candidates. Measure the cutoffs that correspond to your actual generator context.</p>
+
+        <h3>Configuration manifest</h3>
+
+        <pre><code>{
+  "run_id": "hybrid-reranked-example",
+  "corpus_version": "corpus-2026-11-30",
+  "question_set_version": "questions-v3",
+  "chunking": {
+    "strategy": "section_aware",
+    "target_tokens": 450,
+    "overlap_tokens": 60,
+    "include_heading": true
+  },
+  "retrieval": {
+    "method": "hybrid",
+    "candidate_k": 50,
+    "final_k": 8
+  },
+  "reranking": {
+    "enabled": true,
+    "model": "record-the-model-used"
+  },
+  "generation": {
+    "model": "record-the-model-used",
+    "temperature": 0,
+    "max_output_tokens": 400
+  },
+  "abstention": {
+    "enabled": false
+  }
+}</code></pre>
+
+        <p>“Record the model used” is intentionally a placeholder for your own environment. A reproducible benchmark must replace it with the exact model identifier and relevant version information.</p>
+      </section>
+
+      <section id="minimal-run">
+        <h2>7. Run the minimal benchmark</h2>
+
+        <p>The following command sequence is illustrative. Adapt the commands to your implementation, but preserve the order and the saved artifacts.</p>
+
+        <pre><code># 1. Validate the corpus and question files
+python scripts/validate_data.py \
+  --corpus corpus/documents.jsonl \
+  --questions questions/questions.jsonl \
+  --labels questions/labels.jsonl
+
+# 2. Build one index per chunking configuration
+python scripts/build_index.py \
+  --config configs/baseline.json \
+  --corpus-version corpus-2026-11-30
+
+python scripts/build_index.py \
+  --config configs/section-aware.json \
+  --corpus-version corpus-2026-11-30
+
+# 3. Run retrieval and save every ranked result
+python scripts/retrieve.py \
+  --config configs/baseline.json \
+  --questions questions/questions.jsonl \
+  --output runs/baseline-retrieval.jsonl
+
+# 4. Generate answers from the frozen retrieved context
+python scripts/generate.py \
+  --config configs/baseline.json \
+  --retrieval runs/baseline-retrieval.jsonl \
+  --output runs/baseline-answers.jsonl
+
+# 5. Score retrieval and answers
+python scripts/score.py \
+  --questions questions/questions.jsonl \
+  --labels questions/labels.jsonl \
+  --retrieval runs/baseline-retrieval.jsonl \
+  --answers runs/baseline-answers.jsonl \
+  --output runs/baseline-report.json</code></pre>
+
+        <p>Each result record should include enough information for inspection:</p>
+
+        <pre><code>{
+  "question_id": "q-017",
+  "retrieved": [
+    {
+      "rank": 1,
+      "chunk_id": "chunk-042",
+      "score": 0.81,
+      "source_id": "docs/authentication/session-policy.md"
+    }
+  ],
+  "context_chunk_ids": ["chunk-042", "chunk-019"],
+  "answer": "The default session timeout is 30 minutes.",
+  "latency_ms": {
+    "retrieval": 18,
+    "reranking": 0,
+    "generation": 940
+  }
+}</code></pre>
+
+        <p>Do not save secrets, access tokens, private customer content, or unnecessary personal data in the run artifacts. Hash or redact identifiers when the source corpus is sensitive, while preserving stable identifiers for comparison.</p>
+
+        <h3>Bootstrap confidence intervals</h3>
+
+        <p>Aggregated metrics from a small question set can move because of a few questions. A simple uncertainty estimate is a bootstrap interval over questions:</p>
+
+        <pre><code>for iteration in 1..N:
+    sample questions with replacement
+    compute metric on sampled questions
+
+interval = chosen percentiles of bootstrap metrics</code></pre>
+
+        <p>Bootstrap intervals are an aid to interpretation, not a guarantee that the benchmark represents production. If questions are clustered by document or user workflow, consider resampling at the cluster level so that near-duplicate questions do not dominate the estimate.</p>
+
+        <h3>Paired comparison</h3>
+
+        <p>Compare candidates question by question. For each question, record whether candidate B:</p>
+
+        <ul>
+          <li>improved the first relevant rank;</li>
+          <li>added a required passage;</li>
+          <li>removed a distracting passage;</li>
+          <li>changed a correct answer to an incorrect one;</li>
+          <li>changed an incorrect answer to a correct one.</li>
+        </ul>
+
+        <p>Paired analysis is usually more informative than comparing two unconnected averages because it shows where the change helped and where it hurt.</p>
+      </section>
+
+      <section id="abstention">
+        <h2>8. Evaluate abstention</h2>
+
+        <p>An answerable-only benchmark rewards systems that always answer. Real systems also receive questions for which the corpus has no adequate evidence. An abstention policy should therefore be evaluated on both answerable and unanswerable questions.</p>
+
+        <h3>Define the decision</h3>
+
+        <p>Make the output explicit:</p>
+
+        <pre><code>{
+  "decision": "answer",
+  "confidence": 0.78,
+  "answer": "The default session timeout is 30 minutes.",
+  "evidence": ["chunk-042"]
+}</code></pre>
+
+        <p>Or:</p>
+
+        <pre><code>{
+  "decision": "abstain",
+  "confidence": 0.21,
+  "answer": "I could not verify this from the available documents.",
+  "evidence": []
+}</code></pre>
+
+        <p>The abstention text is part of the product behavior. It should not imply that the fact is false when the system only knows that the available evidence is insufficient.</p>
+
+        <h3>Coverage and selective accuracy</h3>
+
+        <p>Let coverage be the fraction of questions for which the system answers:</p>
+
+        <pre><code>coverage = answered questions / all questions</code></pre>
+
+        <p>Selective accuracy is answer accuracy among answered questions:</p>
+
+        <pre><code>selective_accuracy =
+  correct answered questions / answered questions</code></pre>
+
+        <p>Plot or tabulate selective accuracy at different coverage levels by varying the abstention threshold. A system that answers fewer questions can appear more accurate; that may be desirable or unacceptable depending on the task. Report both values.</p>
+
+        <h3>Four abstention outcomes</h3>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Question</th>
+              <th>Decision</th>
+              <th>Outcome</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Answerable</td>
+              <td>Answer</td>
+              <td>Correct answer: success</td>
+            </tr>
+            <tr>
+              <td>Answerable</td>
+              <td>Abstain</td>
+              <td>Missed opportunity</td>
+            </tr>
+            <tr>
+              <td>Unanswerable</td>
+              <td>Answer</td>
+              <td>Unsupported-answer error</td>
+            </tr>
+            <tr>
+              <td>Unanswerable</td>
+              <td>Abstain</td>
+              <td>Safe abstention</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p>Do not choose a threshold from the same questions used for the final report. Split the benchmark into development and evaluation subsets, or use cross-validation when the dataset is small. Otherwise the threshold is tuned to the test set.</p>
+
+        <h3>Signals for abstention</h3>
+
+        <p>Possible signals include:</p>
+
+        <ul>
+          <li>the score of the highest-ranked passage;</li>
+          <li>the gap between the first and second passages;</li>
+          <li>agreement among independent retrieval methods;</li>
+          <li>claim-level evidence checks;</li>
+          <li>an answer verifier that checks whether required facts are supported.</li>
+        </ul>
+
+        <p>These signals are system-specific. Do not assume that a retrieval score is a calibrated probability. Calibrate and validate any threshold on held-out questions.</p>
+      </section>
+
+      <section id="case">
+        <h2>9. Concrete case: a policy assistant</h2>
+
+        <p>Consider an imaginary assistant that answers questions about internal deployment policies. The corpus contains Markdown pages, tables, changelogs, and short troubleshooting notes.</p>
+
+        <p>The team observes that users often ask for exact error codes and also paraphrase policy language. They want to compare three configurations:</p>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Configuration</th>
+              <th>Chunking</th>
+              <th>Retrieval</th>
+              <th>Reranking</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>A</td>
+              <td>Fixed-size chunks</td>
+              <td>Dense</td>
+              <td>None</td>
+            </tr>
+            <tr>
+              <td>B</td>
+              <td>Section-aware chunks</td>
+              <td>Dense</td>
+              <td>None</td>
+            </tr>
+            <tr>
+              <td>C</td>
+              <td>Section-aware chunks</td>
+              <td>Hybrid</td>
+              <td>Cross-encoder or equivalent reranker</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <p>The benchmark contains direct lookups, paraphrases, error-code questions, version-specific questions, multi-hop questions, and unanswerable questions. The team measures Recall@5, nDCG@8, answer correctness, claim support, latency, and abstention coverage.</p>
+
+        <p>The interpretation should follow the evidence:</p>
+
+        <ul>
+          <li>If B raises retrieval recall for multi-sentence policies but lowers recall for error codes, the chunk boundary change helped one query class and harmed another.</li>
+          <li>If C improves nDCG but not candidate recall, the reranker is ordering existing evidence better; it is not solving corpus coverage.</li>
+          <li>If C improves retrieval and answer correctness but increases unsupported answers on unanswerable questions, the abstention policy needs separate work.</li>
+          <li>If retrieval improves while answer correctness does not, inspect the generator context, prompt, answer rubric, and claim-support behavior before changing retrieval again.</li>
+        </ul>
+
+        <p>Those are interpretation patterns, not measured findings. The actual conclusion must come from the saved run data.</p>
+      </section>
+
+      <section id="failure-cases">
+        <h2>10. Common failure cases</h2>
+
+        <h3>The benchmark contains only answerable questions</h3>
+
+        <p><strong>Symptom:</strong> the best system is the one that answers everything.</p>
+        <p><strong>Cause:</strong> unsupported answers are not represented in the score.</p>
+        <p><strong>Fix:</strong> add unanswerable questions and report abstention outcomes separately.</p>
+
+        <h3>Labels mark topical similarity as relevance</h3>
+
+        <p><strong>Symptom:</strong> retrieval scores look high, but users say answers are not supported.</p>
+        <p><strong>Cause:</strong> passages mention the same subject without containing the required fact.</p>
+        <p><strong>Fix:</strong> label whether a passage supports the answer, not whether it shares vocabulary.</p>
+
+        <h3>Chunking and embedding changes are bundled together</h3>
+
+        <p><strong>Symptom:</strong> a better result cannot be attributed to a cause.</p>
+        <p><strong>Cause:</strong> several variables changed in one candidate.</p>
+        <p><strong>Fix:</strong> run controlled comparisons and then a final system-level comparison if needed.</p>
+
+        <h3>Top-k is changed between candidates</h3>
+
+        <p><strong>Symptom:</strong> one candidate receives more context and appears more accurate.</p>
+        <p><strong>Cause:</strong> context budget is confounded with retrieval method.</p>
+        <p><strong>Fix:</strong> compare at the same final context size, then run a separate context-budget experiment.</p>
+
+        <h3>Duplicate chunks inflate results</h3>
+
+        <p><strong>Symptom:</strong> several top results appear relevant, but all repeat the same text.</p>
+        <p><strong>Cause:</strong> overlap, replicated documents, or version duplicates.</p>
+        <p><strong>Fix:</strong> report document-level and passage-level metrics, and inspect duplicate concentration.</p>
+
+        <h3>Stale documents are treated as equally relevant</h3>
+
+        <p><strong>Symptom:</strong> the system retrieves a correct-looking but obsolete instruction.</p>
+        <p><strong>Cause:</strong> relevance labels ignore version, date, or document status.</p>
+        <p><strong>Fix:</strong> include temporal validity in labels and evaluate version-specific questions.</p>
+
+        <h3>The evaluator rewards fluent unsupported answers</h3>
+
+        <p><strong>Symptom:</strong> answer scores rise while evidence support falls.</p>
+        <p><strong>Cause:</strong> correctness or style is scored without claim-level grounding.</p>
+        <p><strong>Fix:</strong> add a separate support dimension and review disagreements manually.</p>
+
+        <h3>Only averages are reported</h3>
+
+        <p><strong>Symptom:</strong> a small mean gain leads to a rollout despite critical regressions.</p>
+        <p><strong>Cause:</strong> query-class and worst-case behavior are hidden.</p>
+        <p><strong>Fix:</strong> report per-class metrics, paired changes, and representative failures.</p>
+      </section>
+
+      <section id="verification">
+        <h2>11. Verification checklist</h2>
+
+        <p>Before trusting a comparison, verify the following.</p>
+
+        <h3>Data</h3>
+
+        <ul>
+          <li>The corpus snapshot is identified and reproducible.</li>
+          <li>Questions include both answerable and unanswerable cases.</li>
+          <li>Question types cover the intended user behavior.</li>
+          <li>Relevance labels are separate from system outputs.</li>
+          <li>Version and date constraints are labeled where applicable.</li>
+        </ul>
+
+        <h3>Retrieval</h3>
+
+        <ul>
+          <li>Every retrieved passage has a stable identifier.</li>
+          <li>The evaluator records rank and score.</li>
+          <li>Recall@k has a documented relevance definition.</li>
+          <li>The final context size is fixed for answer comparisons.</li>
+          <li>Hybrid fusion and reranking settings are recorded.</li>
+        </ul>
+
+        <h3>Generation</h3>
+
+        <ul>
+          <li>The generator model and prompt are frozen across candidates.</li>
+          <li>Answers are scored with a written rubric.</li>
+          <li>Unsupported claims can be identified.</li>
+          <li>Structured outputs use deterministic validation where possible.</li>
+          <li>Human review covers a sample of successes and failures.</li>
+        </ul>
+
+        <h3>Analysis</h3>
+
+        <ul>
+          <li>Results are compared question by question.</li>
+          <li>Metrics are reported by query type.</li>
+          <li>Latency and cost proxies are included when operationally relevant.</li>
+          <li>Thresholds are selected without tuning on the final evaluation set.</li>
+          <li>All reported improvements can be traced to run artifacts.</li>
+        </ul>
+
+        <h3>Minimal acceptance report</h3>
+
+        <p>A concise report can contain:</p>
+
+        <pre><code>candidate: C
+corpus_version: corpus-2026-11-30
+question_set_version: questions-v3
+
+retrieval:
+  recall_at_5: ...
+  mrr_at_10: ...
+  ndcg_at_8: ...
+
+answers:
+  correctness: ...
+  completeness: ...
+  support_rate: ...
+
+abstention:
+  coverage: ...
+  selective_accuracy: ...
+  unanswerable_answer_rate: ...
+
+latency_ms:
+  p50: ...
+  p95: ...
+
+regressions:
+  question_ids: [...]
+notes:
+  - Every value above is computed from saved run artifacts.</code></pre>
+
+        <p>Replace the ellipses with measured values only. If a metric was not run, omit it or mark it as unavailable; do not infer it from another metric.</p>
+      </section>
+
+      <section id="limitations">
+        <h2>12. Limitations</h2>
+
+        <p>No benchmark fully represents production behavior. A fixed question set can become familiar to the team. Human labels can be inconsistent. Model-based graders can share the same blind spots as the generator. Retrieval metrics may reward passage presence even when the context is too long or contradictory. Answer metrics may miss latency, usability, and the cost of a wrong answer.</p>
+
+        <p>For these reasons, treat the benchmark as a controlled instrument, not as a universal quality score. Refresh questions periodically, add real failure cases after privacy review, preserve historical versions, and distinguish regression detection from absolute quality certification.</p>
+
+        <p>Also separate offline and online evidence. Offline evaluation tells you how candidates behave on a fixed set. Online feedback can reveal query distributions, abandonment, clarification behavior, and failures that the benchmark did not anticipate. Do not combine those signals into one number without documenting the measurement design.</p>
+
+        <h2>Conclusion</h2>
+
+        <p>The most useful RAG evaluation is a chain of evidence. First verify that the corpus contains support. Then measure whether retrieval places that support in the candidate set. Next measure ranking quality at the context size the generator actually receives. Finally score answers, claim support, abstention, and operational constraints.</p>
+
+        <p>When a pipeline changes, the benchmark should let you say exactly what changed: chunking improved recall for one class of questions, hybrid search recovered exact identifiers, reranking improved top-rank precision, or abstention reduced unsupported answers at a stated coverage level. That level of attribution is what turns RAG tuning from intuition into an engineering process.</p>
+
+        <p>Continue with the <a href="../guides.html">Agent Lab Journal guides</a> or look up unfamiliar terms in the <a href="../glossary.html">glossary</a>.</p>
+      </section>
+    <section class="service-note">
+  <b>We publish what works for us—and implement the same solutions for your business.</b>
+  We design AI automation, Telegram bots, chats, and AI agents for real-world processes.
+  <a href="../contacts-en.html">Discuss your project →</a>
+</section>
+</article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>&copy; 2026 Agent Lab Journal</p>
+      <nav aria-label="Footer navigation">
+        <a href="../guides.html">Guides</a>
+        <a href="../glossary.html">Glossary</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
